@@ -20,7 +20,11 @@ CAMOUFLAGE_DOMAIN="ads.x5.ru"
 CAMOUFLAGE_PORT=443
 CLIENT_NAMES=("router" "iphone-1" "iphone-2")
 FINGERPRINT="chrome"
+XHTTP_PATH="/api/v1/health"  # innocuous-looking path for XHTTP transport
 XRAY_VERSION=""  # empty = latest stable
+
+AWG_CONFIG="/etc/amnezia/amneziawg/awg0.conf"
+AWG_INTERFACE="awg0"
 
 SECRETS_FILE="/usr/local/etc/xray/secrets.env"
 XRAY_CONFIG="/usr/local/etc/xray/config.json"
@@ -122,6 +126,40 @@ cat > /etc/docker/daemon.json << 'DAEMON'
 DAEMON
 systemctl restart docker
 
+# ── AmneziaWG tunnel ─────────────────────────────────────────────────────────
+
+if ! command -v awg &>/dev/null; then
+  add-apt-repository -y ppa:amnezia/ppa
+  apt-get update -qq
+  apt-get install -y amneziawg amneziawg-tools
+fi
+
+if [[ ! -f "$AWG_CONFIG" ]]; then
+  echo "ERROR: $AWG_CONFIG not found."
+  echo "       Place your AmneziaWG client config there before running this script."
+  exit 1
+fi
+
+# Ensure Table = off and PostUp route are set
+if ! grep -q "^Table" "$AWG_CONFIG"; then
+  sed -i '/^\[Peer\]/i Table = off\nPostUp = ip route add default dev %i metric 1000' "$AWG_CONFIG"
+fi
+
+chmod 600 "$AWG_CONFIG"
+
+# (Re)start the tunnel
+awg-quick down "$AWG_INTERFACE" 2>/dev/null || true
+awg-quick up "$AWG_INTERFACE"
+systemctl enable "awg-quick@${AWG_INTERFACE}"
+
+# Verify tunnel is up
+if ip link show "$AWG_INTERFACE" &>/dev/null; then
+  echo "AmneziaWG tunnel $AWG_INTERFACE is up"
+else
+  echo "ERROR: AmneziaWG tunnel $AWG_INTERFACE failed to start"
+  exit 1
+fi
+
 # ── Xray ─────────────────────────────────────────────────────────────────────
 
 if ss -tlnp | grep -q ":${XRAY_PORT}\b" && ! ss -tlnp | grep ":${XRAY_PORT}\b" | grep -q xray; then
@@ -132,6 +170,18 @@ fi
 
 bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" \
   @ install ${XRAY_VERSION:+--version "$XRAY_VERSION"}
+
+# Xray service hardening: dedicated user + CAP_NET_RAW for SO_BINDTODEVICE
+if ! id xray &>/dev/null; then
+  useradd -r -s /usr/sbin/nologin -d /nonexistent xray
+fi
+XRAY_SERVICE="/etc/systemd/system/xray.service"
+sed -i 's/^User=nobody$/User=xray/' "$XRAY_SERVICE"
+# Ensure CAP_NET_RAW is present (needed for sockopt.interface)
+if ! grep -q "CAP_NET_RAW" "$XRAY_SERVICE"; then
+  sed -i 's/CAP_NET_BIND_SERVICE/CAP_NET_BIND_SERVICE CAP_NET_RAW/g' "$XRAY_SERVICE"
+fi
+systemctl daemon-reload
 
 # ── Xray secrets ─────────────────────────────────────────────────────────────
 
@@ -176,7 +226,7 @@ for i in "${!CLIENT_NAMES[@]}"; do
     {
       "id": "${!uuid_var}",
       "email": "${CLIENT_NAMES[$i]}",
-      "flow": "xtls-rprx-vision"
+      "flow": ""
     }
 ENTRY
   )
@@ -191,6 +241,15 @@ done
 
 cat > "$XRAY_CONFIG" << EOF
 {
+  "dns": {
+    "servers": [
+      {
+        "address": "https+local://1.1.1.1/dns-query",
+        "skipFallback": true
+      }
+    ],
+    "queryStrategy": "UseIP"
+  },
   "log": {
     "loglevel": "warning"
   },
@@ -204,11 +263,15 @@ cat > "$XRAY_CONFIG" << EOF
         "decryption": "none"
       },
       "streamSettings": {
-        "network": "tcp",
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "$XHTTP_PATH",
+          "mode": "stream-up"
+        },
         "security": "reality",
         "realitySettings": {
           "show": false,
-          "dest": "$CAMOUFLAGE_DOMAIN:$CAMOUFLAGE_PORT",
+          "target": "$CAMOUFLAGE_DOMAIN:$CAMOUFLAGE_PORT",
           "serverNames": ["$CAMOUFLAGE_DOMAIN"],
           "privateKey": "$PRIVATE_KEY",
           "shortIds": [$short_ids_json]
@@ -223,7 +286,12 @@ cat > "$XRAY_CONFIG" << EOF
   "outbounds": [
     {
       "protocol": "freedom",
-      "tag": "direct"
+      "tag": "awg",
+      "streamSettings": {
+        "sockopt": {
+          "interface": "awg0"
+        }
+      }
     },
     {
       "protocol": "blackhole",
@@ -310,8 +378,8 @@ for i in "${!CLIENT_NAMES[@]}"; do
   name="${CLIENT_NAMES[$i]}"
 
   link="vless://${!uuid_var}@${VPS_IP}:${XRAY_PORT}"
-  link+="?security=reality&encryption=none&type=tcp"
-  link+="&flow=xtls-rprx-vision&fp=${FINGERPRINT}"
+  link+="?security=reality&encryption=none&type=xhttp"
+  link+="&path=${XHTTP_PATH}&fp=${FINGERPRINT}"
   link+="&sni=${CAMOUFLAGE_DOMAIN}&pbk=${PUBLIC_KEY}"
   link+="&sid=${!sid_var}#${name}"
 
@@ -341,21 +409,23 @@ cat << EOF
               {
                 "id": "$UUID_0",
                 "encryption": "none",
-                "flow": "xtls-rprx-vision"
+                "flow": ""
               }
             ]
           }
         ]
       },
       "streamSettings": {
-        "network": "tcp",
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "$XHTTP_PATH"
+        },
         "security": "reality",
         "realitySettings": {
           "fingerprint": "$FINGERPRINT",
           "serverName": "$CAMOUFLAGE_DOMAIN",
           "publicKey": "$PUBLIC_KEY",
-          "shortId": "$SHORT_ID_0",
-          "spiderX": ""
+          "shortId": "$SHORT_ID_0"
         }
       }
     }

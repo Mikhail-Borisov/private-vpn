@@ -5,7 +5,7 @@ VPS deployment and configuration automation for a personal VPS.
 ## Server
 
 - **IP**: 158.160.212.108
-- **Domains**: betman.tech, www.betman.tech
+- **Domains**: none (betman.tech DNS records removed)
 - **SSH alias**: `ssh ya`
 - **OS**: assumed Ubuntu 24.04
 
@@ -37,6 +37,30 @@ Home devices → Keenetic router (XKeen/Xray client)
 - **Client UUIDs**: separate per device (router + 2 iPhones = 3)
 - **No management panel** — raw Xray configs managed via scripts; QR codes generated from share link strings
 - **Note**: Shadowrocket may insert spaces in the Short ID when importing via share link — verify manually after import
+
+### Split tunneling strategy
+
+Whitelist-only routing across all layers (default is DIRECT, not PROXY):
+
+```
+iPhone 1 (Russian apps): no VPN
+iPhone 2 (foreign apps): Shadowrocket, whitelisted domains → tunnel, rest direct
+
+Home SSID 1 (trusted devices): XKeen, whitelisted domains → tunnel
+Home SSID 2 (Russian app devices): direct only, no tunnel
+
+VPS1 (safety net): whitelisted foreign → VPS2, probe/IP-check domains → blackhole, rest → direct
+```
+
+**Why whitelist-only**: Russian apps (e.g. MAX messenger) probe blocked domains
+(whatsapp.com) and IP-check services (whatismyipaddress.com) in the background.
+If those probes succeed or return a datacenter IP, the app reports VPN usage.
+Whitelist-only routing ensures probes go direct and fail naturally.
+
+**Why device separation**: iOS does not support per-app VPN routing for third-party
+apps. Domain-based rules can't distinguish which app makes a request, so a Russian
+app probing a whitelisted domain would leak through the tunnel. Separate devices
+(or SSIDs for home) is the only reliable isolation.
 
 ### ISP constraints
 

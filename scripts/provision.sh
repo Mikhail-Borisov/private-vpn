@@ -17,11 +17,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../config/env.sh"
 
 # Derived paths (not user-configurable)
-AWG_CONFIG="/etc/amnezia/amneziawg/${AWG_INTERFACE}.conf"
 SECRETS_FILE="/usr/local/etc/xray/secrets.env"
 XRAY_CONFIG="/usr/local/etc/xray/config.json"
 WHITELIST_FILE="${SCRIPT_DIR}/../config/whitelist.txt"
-LOCAL_AWG_CONF="${SCRIPT_DIR}/../config/awg.conf"
+AWG_CONF_DIR="/etc/amnezia/amneziawg"
 
 # ── Preflight ────────────────────────────────────────────────────────────────
 
@@ -120,7 +119,7 @@ cat > /etc/docker/daemon.json << 'DAEMON'
 DAEMON
 systemctl restart docker
 
-# ── AmneziaWG tunnel ─────────────────────────────────────────────────────────
+# ── AmneziaWG tunnels ────────────────────────────────────────────────────────
 
 if ! command -v awg &>/dev/null; then
   add-apt-repository -y ppa:amnezia/ppa
@@ -128,25 +127,40 @@ if ! command -v awg &>/dev/null; then
   apt-get install -y amneziawg amneziawg-tools
 fi
 
-# Deploy AWG config from local file if available, otherwise require it on VPS
-if [[ -f "$LOCAL_AWG_CONF" ]]; then
-  mkdir -p "$(dirname "$AWG_CONFIG")"
-  cp "$LOCAL_AWG_CONF" "$AWG_CONFIG"
-  echo "Deployed AWG config from $LOCAL_AWG_CONF"
-elif [[ ! -f "$AWG_CONFIG" ]]; then
-  echo "ERROR: AWG config not found."
-  echo "       Place your Amnezia Premium config at config/awg.conf (see config/awg.conf.example)"
-  exit 1
+mkdir -p "$AWG_CONF_DIR"
+
+# Stop old single-tunnel setup if present
+if systemctl is-enabled "awg-quick@awg0" &>/dev/null; then
+  awg-quick down awg0 2>/dev/null || true
+  systemctl disable "awg-quick@awg0" 2>/dev/null || true
+  rm -f "$AWG_CONF_DIR/awg0.conf"
+  echo "Removed legacy awg0 tunnel"
 fi
 
-# Ensure Table = off and PostUp route are set
-if ! grep -q "^Table" "$AWG_CONFIG"; then
-  sed -i '/^\[Peer\]/i Table = off\nPostUp = ip route add default dev %i metric 1000' "$AWG_CONFIG"
-fi
+awg_metric=1000
+for tunnel in "${AWG_TUNNELS[@]}"; do
+  iface="awg-${tunnel}"
+  local_conf="${SCRIPT_DIR}/../config/awg-${tunnel}.conf"
+  vps_conf="${AWG_CONF_DIR}/${iface}.conf"
 
-# Generate and inject I1-I5 QUIC decoy packets
-if ! grep -q "^I1" "$AWG_CONFIG"; then
-  ipackets=$(python3 -c "
+  # Deploy config
+  if [[ -f "$local_conf" ]]; then
+    cp "$local_conf" "$vps_conf"
+    echo "Deployed AWG config for $iface"
+  elif [[ ! -f "$vps_conf" ]]; then
+    echo "ERROR: config/awg-${tunnel}.conf not found."
+    exit 1
+  fi
+
+  # Ensure Table = off and PostUp route are set (unique metric per tunnel)
+  if ! grep -q "^Table" "$vps_conf"; then
+    sed -i "/^\[Peer\]/i Table = off\nPostUp = ip route add default dev %i metric $awg_metric" "$vps_conf"
+  fi
+  awg_metric=$((awg_metric + 1))
+
+  # Generate and inject I1-I5 QUIC decoy packets
+  if ! grep -q "^I1" "$vps_conf"; then
+    ipackets=$(python3 -c "
 import os, struct
 def vi2(v): return struct.pack('>H', 0x4000 | v)
 dcid = os.urandom(8)
@@ -164,42 +178,48 @@ pkts.append((bytes([0x40])+dcid+bytes([3])+os.urandom(sizes[3])).hex())
 pkts.append((bytes([0x40])+dcid+bytes([4])+os.urandom(sizes[4])).hex())
 for i, p in enumerate(pkts, 1): print(f'I{i} = <b 0x{p}>')
 ")
-  # Insert after H4 line (last [Interface] obfuscation param, before [Peer])
-  while IFS= read -r line; do
-    sed -i "/^H4/a\\$line" "$AWG_CONFIG"
-  done <<< "$(echo "$ipackets" | tac)"
-  echo "Injected I1-I5 QUIC decoy packets into AWG config"
-fi
+    while IFS= read -r line; do
+      sed -i "/^H4/a\\$line" "$vps_conf"
+    done <<< "$(echo "$ipackets" | tac)"
+    echo "Injected I1-I5 QUIC decoy packets into $iface config"
+  fi
 
-chmod 600 "$AWG_CONFIG"
+  chmod 600 "$vps_conf"
 
-# (Re)start the tunnel
-awg-quick down "$AWG_INTERFACE" 2>/dev/null || true
-awg-quick up "$AWG_INTERFACE"
-systemctl enable "awg-quick@${AWG_INTERFACE}"
+  # (Re)start the tunnel
+  awg-quick down "$iface" 2>/dev/null || true
+  awg-quick up "$iface"
+  systemctl enable "awg-quick@${iface}"
 
-# Verify tunnel is up
-if ip link show "$AWG_INTERFACE" &>/dev/null; then
-  echo "AmneziaWG tunnel $AWG_INTERFACE is up"
-else
-  echo "ERROR: AmneziaWG tunnel $AWG_INTERFACE failed to start"
-  exit 1
-fi
+  if ip link show "$iface" &>/dev/null; then
+    echo "AmneziaWG tunnel $iface is up"
+  else
+    echo "ERROR: AmneziaWG tunnel $iface failed to start"
+    exit 1
+  fi
+done
 
 # ── AWG health check (systemd timer) ────────────────────────────────────────
 
-cat > /usr/local/bin/awg-health-check << 'HEALTH'
+# Build interface list for health check script
+awg_ifaces=""
+for tunnel in "${AWG_TUNNELS[@]}"; do
+  awg_ifaces+="awg-${tunnel} "
+done
+
+cat > /usr/local/bin/awg-health-check << HEALTH
 #!/usr/bin/env bash
-# Ping a reliable IP through the AWG interface; restart tunnel if unreachable.
-IFACE="awg0"
+# Ping a reliable IP through each AWG interface; restart if unreachable.
 PING_TARGET="1.1.1.1"
 
-if ! ip link show "$IFACE" &>/dev/null \
-   || ! ping -c2 -W5 -I "$IFACE" "$PING_TARGET" &>/dev/null; then
-  echo "AWG health check failed — restarting $IFACE"
-  awg-quick down "$IFACE" 2>/dev/null || true
-  awg-quick up "$IFACE"
-fi
+for iface in $awg_ifaces; do
+  if ! ip link show "\$iface" &>/dev/null \\
+     || ! ping -c2 -W5 -I "\$iface" "\$PING_TARGET" &>/dev/null; then
+    echo "AWG health check failed — restarting \$iface"
+    awg-quick down "\$iface" 2>/dev/null || true
+    awg-quick up "\$iface"
+  fi
+done
 HEALTH
 chmod +x /usr/local/bin/awg-health-check
 
@@ -358,6 +378,28 @@ while IFS= read -r line; do
   fi
 done < "$WHITELIST_FILE"
 
+# Build AWG outbounds JSON
+awg_outbounds=""
+awg_selector=""
+for tunnel in "${AWG_TUNNELS[@]}"; do
+  iface="awg-${tunnel}"
+  [[ -n "$awg_outbounds" ]] && awg_outbounds+=","
+  awg_outbounds+=$(cat <<OUTBOUND
+    {
+      "protocol": "freedom",
+      "tag": "$iface",
+      "streamSettings": {
+        "sockopt": {
+          "interface": "$iface"
+        }
+      }
+    }
+OUTBOUND
+  )
+  [[ -n "$awg_selector" ]] && awg_selector+=","
+  awg_selector+="\"$iface\""
+done
+
 cat > "$XRAY_CONFIG" << EOF
 {
   "dns": {
@@ -371,6 +413,11 @@ cat > "$XRAY_CONFIG" << EOF
   },
   "log": {
     "loglevel": "warning"
+  },
+  "observatory": {
+    "subjectSelector": [$awg_selector],
+    "probeInterval": "30s",
+    "probeURL": "https://www.google.com/generate_204"
   },
   "inbounds": [
     {
@@ -415,15 +462,7 @@ cat > "$XRAY_CONFIG" << EOF
         ]
       }
     },
-    {
-      "protocol": "freedom",
-      "tag": "awg",
-      "streamSettings": {
-        "sockopt": {
-          "interface": "$AWG_INTERFACE"
-        }
-      }
-    },
+$awg_outbounds,
     {
       "protocol": "blackhole",
       "tag": "block"
@@ -431,20 +470,29 @@ cat > "$XRAY_CONFIG" << EOF
   ],
   "routing": {
     "domainStrategy": "AsIs",
+    "balancers": [
+      {
+        "tag": "awg-pool",
+        "selector": [$awg_selector],
+        "strategy": {
+          "type": "$AWG_BALANCER"
+        }
+      }
+    ],
     "rules": [
       {
         "type": "field",
         "domain": [
 $whitelist_domains
         ],
-        "outboundTag": "awg"
+        "balancerTag": "awg-pool"
       },
       {
         "type": "field",
         "ip": [
 $whitelist_ips
         ],
-        "outboundTag": "awg"
+        "balancerTag": "awg-pool"
       }
     ]
   }

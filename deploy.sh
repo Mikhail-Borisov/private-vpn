@@ -23,10 +23,15 @@ scp -q \
   "$SCRIPT_DIR/config/env.sh" \
   "$VPS_SSH:$REMOTE_DIR/config/"
 
-if [[ -f "$SCRIPT_DIR/config/awg.conf" ]]; then
-  scp -q "$SCRIPT_DIR/config/awg.conf" "$VPS_SSH:$REMOTE_DIR/config/"
-else
-  echo "WARNING: config/awg.conf not found — VPS must already have an AWG config"
+# Upload AWG tunnel configs
+awg_found=0
+for f in "$SCRIPT_DIR"/config/awg-*.conf; do
+  [[ -f "$f" ]] || continue
+  scp -q "$f" "$VPS_SSH:$REMOTE_DIR/config/"
+  awg_found=1
+done
+if [[ $awg_found -eq 0 ]]; then
+  echo "WARNING: no config/awg-*.conf files found — VPS must already have AWG configs"
 fi
 
 # Run provision

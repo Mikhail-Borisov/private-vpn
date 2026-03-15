@@ -21,8 +21,11 @@ REALITY_TARGET_PORT=443
 REALITY_TLS_FINGERPRINT="chrome"
 
 # ── AmneziaWG ───────────────────────────────────────────────────────────────
+# Tunnel names — each must have a matching config/awg-{name}.conf file.
+# Creates interfaces awg-{name} on the VPS.
 
-AWG_INTERFACE="awg0"
+AWG_TUNNELS=("nl" "fi")
+AWG_BALANCER="leastPing"         # leastPing, leastLoad, or random
 
 # ── Cloudflare WARP ─────────────────────────────────────────────────────────
 

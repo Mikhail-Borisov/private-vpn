@@ -1,13 +1,12 @@
 # AmneziaWG client config — paste your Amnezia Premium config here.
-# Rename this file to awg.conf and fill in your actual values.
+# Name the file awg-{name}.conf where {name} matches an entry in AWG_TUNNELS
+# in config/env.sh (e.g. awg-nl.conf, awg-fi.conf).
 #
 # The provisioning script will:
-#   - Upload this to the VPS as /etc/amnezia/amneziawg/awg0.conf
+#   - Upload this to the VPS as /etc/amnezia/amneziawg/awg-{name}.conf
 #   - Add Table = off and a high-metric default route automatically
-#   - Restart the AWG tunnel
-#
-# To generate I1-I5 QUIC decoy packets, run:
-#   python3 scripts/gen-awg-ipackets.py
+#   - Generate and inject I1-I5 QUIC decoy packets
+#   - Start the tunnel and enable load balancing across all tunnels
 
 [Interface]
 Address = 100.x.x.x/32

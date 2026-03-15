@@ -1,15 +1,31 @@
 #!/usr/bin/env bash
-# Provisions a fresh Ubuntu 24.04 VPS: creates a deploy user, hardens SSH,
-# installs Docker, and configures the firewall.
+# Provisions and configures an Ubuntu 24.04 VPS:
+#   - System hardening (SSH, firewall, fail2ban)
+#   - Docker
+#   - Xray VLESS+Reality
+# Idempotent — safe to re-run. Xray secrets are generated once and preserved.
 # Run as root on the target VPS.
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 APT_CONF=(-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold")
 
+# ── Configuration ────────────────────────────────────────────────────────────
+
 DEPLOY_USER="mike"
 
-# ── Preflight ─────────────────────────────────────────────────────────────────
+VPS_IP="158.160.212.108"
+XRAY_PORT=443
+CAMOUFLAGE_DOMAIN="ads.x5.ru"
+CAMOUFLAGE_PORT=443
+CLIENT_NAMES=("router" "iphone-1" "iphone-2")
+FINGERPRINT="chrome"
+XRAY_VERSION=""  # empty = latest stable
+
+SECRETS_FILE="/usr/local/etc/xray/secrets.env"
+XRAY_CONFIG="/usr/local/etc/xray/config.json"
+
+# ── Preflight ────────────────────────────────────────────────────────────────
 
 if [[ $EUID -ne 0 ]]; then
   echo "ERROR: This script must be run as root."
@@ -23,7 +39,7 @@ if [[ ! -f /root/.ssh/authorized_keys ]]; then
   exit 1
 fi
 
-# ── System update ─────────────────────────────────────────────────────────────
+# ── System update ────────────────────────────────────────────────────────────
 
 apt-get update && apt-get upgrade -y "${APT_CONF[@]}"
 
@@ -37,7 +53,7 @@ APT::Periodic::AutocleanInterval "7";
 AUTOUPGRADE
 systemctl enable --now unattended-upgrades
 
-# ── Deploy user ───────────────────────────────────────────────────────────────
+# ── Deploy user ──────────────────────────────────────────────────────────────
 
 if ! id "$DEPLOY_USER" &>/dev/null; then
   useradd -m -s /bin/bash "$DEPLOY_USER"
@@ -52,14 +68,14 @@ chown -R "$DEPLOY_USER:$DEPLOY_USER" "/home/$DEPLOY_USER/.ssh"
 chmod 700 "/home/$DEPLOY_USER/.ssh"
 chmod 600 "/home/$DEPLOY_USER/.ssh/authorized_keys"
 
-# ── SSH hardening ─────────────────────────────────────────────────────────────
+# ── SSH hardening ────────────────────────────────────────────────────────────
 
 rm -f /etc/ssh/sshd_config.d/50-cloud-init.conf
 
 printf 'PasswordAuthentication no\nPermitRootLogin no\n' \
   > /etc/ssh/sshd_config.d/90-hardening.conf
 
-systemctl restart sshd
+systemctl restart ssh
 
 # ── Journald retention ───────────────────────────────────────────────────────
 
@@ -71,7 +87,7 @@ MaxRetentionSec=30d
 JOURNAL
 systemctl restart systemd-journald
 
-# ── Docker ────────────────────────────────────────────────────────────────────
+# ── Docker ───────────────────────────────────────────────────────────────────
 
 if ! command -v docker &>/dev/null; then
   for pkg in docker.io docker-doc docker-compose docker-compose-v2 podman-docker containerd runc; do
@@ -106,7 +122,126 @@ cat > /etc/docker/daemon.json << 'DAEMON'
 DAEMON
 systemctl restart docker
 
-# ── Firewall (IPv4) ──────────────────────────────────────────────────────────
+# ── Xray ─────────────────────────────────────────────────────────────────────
+
+if ss -tlnp | grep -q ":${XRAY_PORT}\b" && ! ss -tlnp | grep ":${XRAY_PORT}\b" | grep -q xray; then
+  echo "ERROR: Port $XRAY_PORT is in use by another process:"
+  ss -tlnp | grep ":${XRAY_PORT}\b"
+  exit 1
+fi
+
+bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" \
+  @ install ${XRAY_VERSION:+--version "$XRAY_VERSION"}
+
+# ── Xray secrets ─────────────────────────────────────────────────────────────
+
+mkdir -p "$(dirname "$SECRETS_FILE")"
+
+if [[ -f "$SECRETS_FILE" ]]; then
+  # shellcheck source=/dev/null
+  source "$SECRETS_FILE"
+  echo "Loaded existing Xray secrets from $SECRETS_FILE"
+else
+  KEY_OUTPUT=$(/usr/local/bin/xray x25519)
+  PRIVATE_KEY=$(echo "$KEY_OUTPUT" | awk '/PrivateKey:/ {print $NF}')
+  PUBLIC_KEY=$(echo "$KEY_OUTPUT" | awk '/Password:/ {print $NF}')
+
+  {
+    echo "PRIVATE_KEY=$PRIVATE_KEY"
+    echo "PUBLIC_KEY=$PUBLIC_KEY"
+  } > "$SECRETS_FILE"
+
+  for i in "${!CLIENT_NAMES[@]}"; do
+    uuid=$(/usr/local/bin/xray uuid)
+    short_id=$(openssl rand -hex 8)
+    {
+      echo "UUID_${i}=$uuid"
+      echo "SHORT_ID_${i}=$short_id"
+    } >> "$SECRETS_FILE"
+  done
+
+  chmod 600 "$SECRETS_FILE"
+  # shellcheck source=/dev/null
+  source "$SECRETS_FILE"
+  echo "Generated new Xray secrets in $SECRETS_FILE"
+fi
+
+# ── Xray config ──────────────────────────────────────────────────────────────
+
+clients_json=""
+for i in "${!CLIENT_NAMES[@]}"; do
+  uuid_var="UUID_${i}"
+  [[ -n "$clients_json" ]] && clients_json+=","
+  clients_json+=$(cat <<ENTRY
+    {
+      "id": "${!uuid_var}",
+      "email": "${CLIENT_NAMES[$i]}",
+      "flow": "xtls-rprx-vision"
+    }
+ENTRY
+  )
+done
+
+short_ids_json=""
+for i in "${!CLIENT_NAMES[@]}"; do
+  sid_var="SHORT_ID_${i}"
+  [[ -n "$short_ids_json" ]] && short_ids_json+=","
+  short_ids_json+="\"${!sid_var}\""
+done
+
+cat > "$XRAY_CONFIG" << EOF
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "port": $XRAY_PORT,
+      "protocol": "vless",
+      "settings": {
+        "clients": [$clients_json],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "show": false,
+          "dest": "$CAMOUFLAGE_DOMAIN:$CAMOUFLAGE_PORT",
+          "serverNames": ["$CAMOUFLAGE_DOMAIN"],
+          "privateKey": "$PRIVATE_KEY",
+          "shortIds": [$short_ids_json]
+        }
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": ["http", "tls", "quic"]
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "tag": "direct"
+    },
+    {
+      "protocol": "blackhole",
+      "tag": "block"
+    }
+  ]
+}
+EOF
+
+echo "Wrote Xray config to $XRAY_CONFIG"
+
+systemctl daemon-reload
+systemctl enable --now xray
+systemctl restart xray
+
+echo "Xray service status: $(systemctl is-active xray)"
+
+# ── Firewall (IPv4) ─────────────────────────────────────────────────────────
 
 apt-get install -y iptables-persistent
 
@@ -123,12 +258,11 @@ iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED -j ACCEPT
 iptables -A INPUT -m conntrack --ctstate INVALID -j DROP
 
 iptables -A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
-iptables -A INPUT -p tcp -m multiport --dports 80,443 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
-iptables -A INPUT -p udp --dport 443 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT # HTTP/3 (QUIC)
+iptables -A INPUT -p tcp --dport $XRAY_PORT -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
 
 netfilter-persistent save
 
-# ── Firewall (IPv6) ──────────────────────────────────────────────────────────
+# ── Firewall (IPv6) ─────────────────────────────────────────────────────────
 
 ip6tables -F INPUT
 ip6tables -P INPUT DROP
@@ -140,8 +274,7 @@ ip6tables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 ip6tables -A INPUT -m conntrack --ctstate INVALID -j DROP
 
 ip6tables -A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
-ip6tables -A INPUT -p tcp -m multiport --dports 80,443 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
-ip6tables -A INPUT -p udp --dport 443 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
+ip6tables -A INPUT -p tcp --dport $XRAY_PORT -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
 
 netfilter-persistent save
 
@@ -162,9 +295,76 @@ JAIL
 
 systemctl enable --now fail2ban
 
-# ── Done ──────────────────────────────────────────────────────────────────────
+# ── Print client connection details ──────────────────────────────────────────
 
 echo ""
-echo "==> VPS provisioned. Next steps:"
-echo "    1. Log out and reconnect as $DEPLOY_USER"
-echo "    2. Verify: docker ps, sudo iptables -L"
+echo "================================================================"
+echo "  VPS provisioned. Xray client connection details:"
+echo "================================================================"
+
+for i in "${!CLIENT_NAMES[@]}"; do
+  uuid_var="UUID_${i}"
+  sid_var="SHORT_ID_${i}"
+  name="${CLIENT_NAMES[$i]}"
+
+  link="vless://${!uuid_var}@${VPS_IP}:${XRAY_PORT}"
+  link+="?security=reality&encryption=none&type=tcp"
+  link+="&flow=xtls-rprx-vision&fp=${FINGERPRINT}"
+  link+="&sni=${CAMOUFLAGE_DOMAIN}&pbk=${PUBLIC_KEY}"
+  link+="&sid=${!sid_var}#${name}"
+
+  echo ""
+  echo "── $name ──"
+  echo "$link"
+done
+
+echo ""
+echo "================================================================"
+echo "  XKeen outbound config (for Keenetic router)"
+echo "================================================================"
+echo ""
+
+cat << EOF
+{
+  "outbounds": [
+    {
+      "protocol": "vless",
+      "tag": "vless-reality",
+      "settings": {
+        "vnext": [
+          {
+            "address": "$VPS_IP",
+            "port": $XRAY_PORT,
+            "users": [
+              {
+                "id": "$UUID_0",
+                "encryption": "none",
+                "flow": "xtls-rprx-vision"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "fingerprint": "$FINGERPRINT",
+          "serverName": "$CAMOUFLAGE_DOMAIN",
+          "publicKey": "$PUBLIC_KEY",
+          "shortId": "$SHORT_ID_0",
+          "spiderX": ""
+        }
+      }
+    }
+  ]
+}
+EOF
+
+echo ""
+echo "Next steps:"
+echo "  1. Log out and reconnect as $DEPLOY_USER"
+echo "  2. Verify: docker ps, sudo iptables -L"
+echo "  3. Scan QR codes on iPhones (install qrencode for terminal QR):"
+echo "     apt-get install -y qrencode"
+echo "     echo 'vless://...' | qrencode -t ANSIUTF8"

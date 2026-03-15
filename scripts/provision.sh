@@ -23,6 +23,8 @@ FINGERPRINT="chrome"
 XHTTP_PATH="/api/v1/health"  # innocuous-looking path for XHTTP transport
 XRAY_VERSION=""  # empty = latest stable
 
+WARP_PROXY_PORT=40000
+
 AWG_CONFIG="/etc/amnezia/amneziawg/awg0.conf"
 AWG_INTERFACE="awg0"
 
@@ -160,6 +162,33 @@ else
   exit 1
 fi
 
+# ── Cloudflare WARP (fallback exit for non-whitelisted traffic) ──────────────
+
+if ! command -v warp-cli &>/dev/null; then
+  curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg \
+    | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+  echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" \
+    > /etc/apt/sources.list.d/cloudflare-client.list
+  apt-get update -qq
+  apt-get install -y cloudflare-warp
+fi
+
+if ! warp-cli registration show &>/dev/null; then
+  echo "y" | script -qec "warp-cli registration new" /dev/null \
+    || warp-cli registration show &>/dev/null
+fi
+
+warp-cli mode proxy
+warp-cli proxy port "$WARP_PROXY_PORT"
+warp-cli connect || true
+for i in {1..10}; do
+  if warp-cli status 2>/dev/null | grep -q "Connected"; then
+    echo "Cloudflare WARP connected"
+    break
+  fi
+  sleep 2
+done
+
 # ── Xray ─────────────────────────────────────────────────────────────────────
 
 if ss -tlnp | grep -q ":${XRAY_PORT}\b" && ! ss -tlnp | grep ":${XRAY_PORT}\b" | grep -q xray; then
@@ -285,6 +314,18 @@ cat > "$XRAY_CONFIG" << EOF
   ],
   "outbounds": [
     {
+      "protocol": "socks",
+      "tag": "warp",
+      "settings": {
+        "servers": [
+          {
+            "address": "127.0.0.1",
+            "port": $WARP_PROXY_PORT
+          }
+        ]
+      }
+    },
+    {
       "protocol": "freedom",
       "tag": "awg",
       "streamSettings": {
@@ -297,7 +338,54 @@ cat > "$XRAY_CONFIG" << EOF
       "protocol": "blackhole",
       "tag": "block"
     }
-  ]
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "domain": [
+          "domain:youtube.com",
+          "domain:googlevideo.com",
+          "domain:ytimg.com",
+          "domain:ggpht.com",
+          "domain:google.com",
+          "domain:google.ru",
+          "domain:googleapis.com",
+          "domain:gstatic.com",
+          "domain:googleusercontent.com",
+          "domain:instagram.com",
+          "domain:cdninstagram.com",
+          "domain:facebook.com",
+          "domain:fbcdn.net",
+          "domain:twitter.com",
+          "domain:x.com",
+          "domain:twimg.com",
+          "domain:linkedin.com",
+          "domain:whatsapp.com",
+          "domain:whatsapp.net",
+          "domain:telegram.org",
+          "domain:t.me",
+          "domain:discord.com",
+          "domain:discord.gg",
+          "domain:discordapp.com",
+          "domain:wikipedia.org",
+          "domain:wikimedia.org",
+          "domain:reddit.com",
+          "domain:redditmedia.com",
+          "domain:redditstatic.com",
+          "domain:github.com",
+          "domain:githubusercontent.com",
+          "domain:netflix.com",
+          "domain:nflxvideo.net",
+          "domain:spotify.com",
+          "domain:scdn.co",
+          "domain:signal.org"
+        ],
+        "outboundTag": "awg"
+      }
+    ]
+  }
 }
 EOF
 

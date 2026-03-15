@@ -338,18 +338,24 @@ for i in "${!XRAY_CLIENTS[@]}"; do
   short_ids_json+="\"${!sid_var}\""
 done
 
-# Build whitelist domain array from config file
+# Build whitelist arrays from config file (domains and IP-CIDRs)
 if [[ ! -f "$WHITELIST_FILE" ]]; then
   echo "ERROR: $WHITELIST_FILE not found."
   exit 1
 fi
 whitelist_domains=""
+whitelist_ips=""
 while IFS= read -r line; do
   line="${line%%#*}"   # strip comments
   line="${line// /}"   # strip spaces
   [[ -z "$line" ]] && continue
-  [[ -n "$whitelist_domains" ]] && whitelist_domains+=","$'\n'
-  whitelist_domains+="          \"domain:${line}\""
+  if [[ "$line" == */* ]]; then
+    [[ -n "$whitelist_ips" ]] && whitelist_ips+=","$'\n'
+    whitelist_ips+="          \"${line}\""
+  else
+    [[ -n "$whitelist_domains" ]] && whitelist_domains+=","$'\n'
+    whitelist_domains+="          \"domain:${line}\""
+  fi
 done < "$WHITELIST_FILE"
 
 cat > "$XRAY_CONFIG" << EOF
@@ -430,6 +436,13 @@ cat > "$XRAY_CONFIG" << EOF
         "type": "field",
         "domain": [
 $whitelist_domains
+        ],
+        "outboundTag": "awg"
+      },
+      {
+        "type": "field",
+        "ip": [
+$whitelist_ips
         ],
         "outboundTag": "awg"
       }

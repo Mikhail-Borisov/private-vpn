@@ -1,6 +1,7 @@
-# Domains routed through AmneziaWG (Netherlands exit).
-# One domain per line. Lines starting with # are ignored.
-# These are used as Xray "domain:" routing rules (matches subdomains too).
+# Entries routed through AmneziaWG (Netherlands exit).
+# One entry per line. Lines starting with # are ignored.
+# Domains match subdomains (e.g. google.com matches www.google.com).
+# IP ranges use CIDR notation (e.g. 149.154.160.0/20).
 
 # Google / YouTube
 youtube.com
@@ -32,6 +33,16 @@ linkedin.com
 # Telegram
 telegram.org
 t.me
+telegram.me
+# Telegram DC media/call servers
+149.154.160.0/20
+91.108.4.0/22
+91.108.8.0/22
+91.108.12.0/22
+91.108.16.0/22
+91.108.20.0/22
+91.108.56.0/22
+95.161.64.0/20
 
 # Discord
 discord.com
@@ -56,6 +67,14 @@ netflix.com
 nflxvideo.net
 spotify.com
 scdn.co
+
+# Apple (FaceTime relay)
+apple.com
+icloud.com
+# Apple relay server ranges
+17.248.128.0/18
+17.250.0.0/18
+17.252.128.0/18
 
 # Signal
 signal.org

@@ -259,6 +259,7 @@ iptables -A INPUT -m conntrack --ctstate INVALID -j DROP
 
 iptables -A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
 iptables -A INPUT -p tcp --dport $XRAY_PORT -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
+iptables -A INPUT -p icmp --icmp-type echo-request -j ACCEPT
 
 netfilter-persistent save
 
@@ -275,6 +276,7 @@ ip6tables -A INPUT -m conntrack --ctstate INVALID -j DROP
 
 ip6tables -A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
 ip6tables -A INPUT -p tcp --dport $XRAY_PORT -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
+ip6tables -A INPUT -p icmpv6 --icmpv6-type echo-request -j ACCEPT
 
 netfilter-persistent save
 

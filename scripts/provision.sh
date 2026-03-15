@@ -12,24 +12,16 @@ APT_CONF=(-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confo
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
-DEPLOY_USER="mike"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../config/env.sh
+source "${SCRIPT_DIR}/../config/env.sh"
 
-VPS_IP="158.160.212.108"
-XRAY_PORT=443
-CAMOUFLAGE_DOMAIN="ads.x5.ru"
-CAMOUFLAGE_PORT=443
-CLIENT_NAMES=("router" "iphone-1" "iphone-2")
-FINGERPRINT="chrome"
-XHTTP_PATH="/api/v1/health"  # innocuous-looking path for XHTTP transport
-XRAY_VERSION=""  # empty = latest stable
-
-WARP_PROXY_PORT=40000
-
-AWG_CONFIG="/etc/amnezia/amneziawg/awg0.conf"
-AWG_INTERFACE="awg0"
-
+# Derived paths (not user-configurable)
+AWG_CONFIG="/etc/amnezia/amneziawg/${AWG_INTERFACE}.conf"
 SECRETS_FILE="/usr/local/etc/xray/secrets.env"
 XRAY_CONFIG="/usr/local/etc/xray/config.json"
+WHITELIST_FILE="${SCRIPT_DIR}/../config/whitelist.txt"
+LOCAL_AWG_CONF="${SCRIPT_DIR}/../config/awg.conf"
 
 # ── Preflight ────────────────────────────────────────────────────────────────
 
@@ -61,18 +53,18 @@ systemctl enable --now unattended-upgrades
 
 # ── Deploy user ──────────────────────────────────────────────────────────────
 
-if ! id "$DEPLOY_USER" &>/dev/null; then
-  useradd -m -s /bin/bash "$DEPLOY_USER"
+if ! id "$VPS_USER" &>/dev/null; then
+  useradd -m -s /bin/bash "$VPS_USER"
 fi
-usermod -aG sudo "$DEPLOY_USER"
-echo "$DEPLOY_USER ALL=(ALL:ALL) NOPASSWD: ALL" > "/etc/sudoers.d/$DEPLOY_USER"
-chmod 0440 "/etc/sudoers.d/$DEPLOY_USER"
+usermod -aG sudo "$VPS_USER"
+echo "$VPS_USER ALL=(ALL:ALL) NOPASSWD: ALL" > "/etc/sudoers.d/$VPS_USER"
+chmod 0440 "/etc/sudoers.d/$VPS_USER"
 
-mkdir -p "/home/$DEPLOY_USER/.ssh"
-cp /root/.ssh/authorized_keys "/home/$DEPLOY_USER/.ssh/authorized_keys"
-chown -R "$DEPLOY_USER:$DEPLOY_USER" "/home/$DEPLOY_USER/.ssh"
-chmod 700 "/home/$DEPLOY_USER/.ssh"
-chmod 600 "/home/$DEPLOY_USER/.ssh/authorized_keys"
+mkdir -p "/home/$VPS_USER/.ssh"
+cp /root/.ssh/authorized_keys "/home/$VPS_USER/.ssh/authorized_keys"
+chown -R "$VPS_USER:$VPS_USER" "/home/$VPS_USER/.ssh"
+chmod 700 "/home/$VPS_USER/.ssh"
+chmod 600 "/home/$VPS_USER/.ssh/authorized_keys"
 
 # ── SSH hardening ────────────────────────────────────────────────────────────
 
@@ -115,7 +107,7 @@ if ! command -v docker &>/dev/null; then
   systemctl enable docker.service containerd.service
 fi
 
-usermod -aG docker "$DEPLOY_USER"
+usermod -aG docker "$VPS_USER"
 
 cat > /etc/docker/daemon.json << 'DAEMON'
 {
@@ -136,15 +128,47 @@ if ! command -v awg &>/dev/null; then
   apt-get install -y amneziawg amneziawg-tools
 fi
 
-if [[ ! -f "$AWG_CONFIG" ]]; then
-  echo "ERROR: $AWG_CONFIG not found."
-  echo "       Place your AmneziaWG client config there before running this script."
+# Deploy AWG config from local file if available, otherwise require it on VPS
+if [[ -f "$LOCAL_AWG_CONF" ]]; then
+  mkdir -p "$(dirname "$AWG_CONFIG")"
+  cp "$LOCAL_AWG_CONF" "$AWG_CONFIG"
+  echo "Deployed AWG config from $LOCAL_AWG_CONF"
+elif [[ ! -f "$AWG_CONFIG" ]]; then
+  echo "ERROR: AWG config not found."
+  echo "       Place your Amnezia Premium config at config/awg.conf (see config/awg.conf.example)"
   exit 1
 fi
 
 # Ensure Table = off and PostUp route are set
 if ! grep -q "^Table" "$AWG_CONFIG"; then
   sed -i '/^\[Peer\]/i Table = off\nPostUp = ip route add default dev %i metric 1000' "$AWG_CONFIG"
+fi
+
+# Generate and inject I1-I5 QUIC decoy packets
+if ! grep -q "^I1" "$AWG_CONFIG"; then
+  ipackets=$(python3 -c "
+import os, struct
+def vi2(v): return struct.pack('>H', 0x4000 | v)
+dcid = os.urandom(8)
+sizes = (231, 180, 130, 110, 90)
+pkts = []
+for i, (hdr, extra, pn, sz) in enumerate([
+    (bytes([0xC0,0,0,0,1]), bytes([8])+dcid+bytes([0,0]), 1, sizes[0]),
+    (bytes([0xC0,0,0,0,1]), bytes([8])+dcid+bytes([0,0]), 2, sizes[1]),
+    (bytes([0xE0,0,0,0,1]), bytes([8])+dcid+bytes([0]),   0, sizes[2]),
+]):
+    p = os.urandom(sz)
+    pkt = hdr + extra + vi2(1+len(p)) + bytes([pn]) + p
+    pkts.append(pkt.hex())
+pkts.append((bytes([0x40])+dcid+bytes([3])+os.urandom(sizes[3])).hex())
+pkts.append((bytes([0x40])+dcid+bytes([4])+os.urandom(sizes[4])).hex())
+for i, p in enumerate(pkts, 1): print(f'I{i} = <b 0x{p}>')
+")
+  # Insert after H4 line (last [Interface] obfuscation param, before [Peer])
+  while IFS= read -r line; do
+    sed -i "/^H4/a\\$line" "$AWG_CONFIG"
+  done <<< "$(echo "$ipackets" | tac)"
+  echo "Injected I1-I5 QUIC decoy packets into AWG config"
 fi
 
 chmod 600 "$AWG_CONFIG"
@@ -161,6 +185,47 @@ else
   echo "ERROR: AmneziaWG tunnel $AWG_INTERFACE failed to start"
   exit 1
 fi
+
+# ── AWG health check (systemd timer) ────────────────────────────────────────
+
+cat > /usr/local/bin/awg-health-check << 'HEALTH'
+#!/usr/bin/env bash
+# Ping a reliable IP through the AWG interface; restart tunnel if unreachable.
+IFACE="awg0"
+PING_TARGET="1.1.1.1"
+
+if ! ip link show "$IFACE" &>/dev/null \
+   || ! ping -c2 -W5 -I "$IFACE" "$PING_TARGET" &>/dev/null; then
+  echo "AWG health check failed — restarting $IFACE"
+  awg-quick down "$IFACE" 2>/dev/null || true
+  awg-quick up "$IFACE"
+fi
+HEALTH
+chmod +x /usr/local/bin/awg-health-check
+
+cat > /etc/systemd/system/awg-health-check.service << 'SVC'
+[Unit]
+Description=AmneziaWG tunnel health check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/awg-health-check
+SVC
+
+cat > /etc/systemd/system/awg-health-check.timer << 'TIMER'
+[Unit]
+Description=Run AWG health check every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+TIMER
+
+systemctl daemon-reload
+systemctl enable --now awg-health-check.timer
 
 # ── Cloudflare WARP (fallback exit for non-whitelisted traffic) ──────────────
 
@@ -179,7 +244,7 @@ if ! warp-cli registration show &>/dev/null; then
 fi
 
 warp-cli mode proxy
-warp-cli proxy port "$WARP_PROXY_PORT"
+warp-cli proxy port "$WARP_SOCKS_PORT"
 warp-cli connect || true
 for i in {1..10}; do
   if warp-cli status 2>/dev/null | grep -q "Connected"; then
@@ -230,7 +295,7 @@ else
     echo "PUBLIC_KEY=$PUBLIC_KEY"
   } > "$SECRETS_FILE"
 
-  for i in "${!CLIENT_NAMES[@]}"; do
+  for i in "${!XRAY_CLIENTS[@]}"; do
     uuid=$(/usr/local/bin/xray uuid)
     short_id=$(openssl rand -hex 8)
     {
@@ -248,13 +313,13 @@ fi
 # ── Xray config ──────────────────────────────────────────────────────────────
 
 clients_json=""
-for i in "${!CLIENT_NAMES[@]}"; do
+for i in "${!XRAY_CLIENTS[@]}"; do
   uuid_var="UUID_${i}"
   [[ -n "$clients_json" ]] && clients_json+=","
   clients_json+=$(cat <<ENTRY
     {
       "id": "${!uuid_var}",
-      "email": "${CLIENT_NAMES[$i]}",
+      "email": "${XRAY_CLIENTS[$i]}",
       "flow": ""
     }
 ENTRY
@@ -262,11 +327,25 @@ ENTRY
 done
 
 short_ids_json=""
-for i in "${!CLIENT_NAMES[@]}"; do
+for i in "${!XRAY_CLIENTS[@]}"; do
   sid_var="SHORT_ID_${i}"
   [[ -n "$short_ids_json" ]] && short_ids_json+=","
   short_ids_json+="\"${!sid_var}\""
 done
+
+# Build whitelist domain array from config file
+if [[ ! -f "$WHITELIST_FILE" ]]; then
+  echo "ERROR: $WHITELIST_FILE not found."
+  exit 1
+fi
+whitelist_domains=""
+while IFS= read -r line; do
+  line="${line%%#*}"   # strip comments
+  line="${line// /}"   # strip spaces
+  [[ -z "$line" ]] && continue
+  [[ -n "$whitelist_domains" ]] && whitelist_domains+=","$'\n'
+  whitelist_domains+="          \"domain:${line}\""
+done < "$WHITELIST_FILE"
 
 cat > "$XRAY_CONFIG" << EOF
 {
@@ -300,8 +379,8 @@ cat > "$XRAY_CONFIG" << EOF
         "security": "reality",
         "realitySettings": {
           "show": false,
-          "target": "$CAMOUFLAGE_DOMAIN:$CAMOUFLAGE_PORT",
-          "serverNames": ["$CAMOUFLAGE_DOMAIN"],
+          "target": "$REALITY_TARGET_DOMAIN:$REALITY_TARGET_PORT",
+          "serverNames": ["$REALITY_TARGET_DOMAIN"],
           "privateKey": "$PRIVATE_KEY",
           "shortIds": [$short_ids_json]
         }
@@ -320,7 +399,7 @@ cat > "$XRAY_CONFIG" << EOF
         "servers": [
           {
             "address": "127.0.0.1",
-            "port": $WARP_PROXY_PORT
+            "port": $WARP_SOCKS_PORT
           }
         ]
       }
@@ -330,7 +409,7 @@ cat > "$XRAY_CONFIG" << EOF
       "tag": "awg",
       "streamSettings": {
         "sockopt": {
-          "interface": "awg0"
+          "interface": "$AWG_INTERFACE"
         }
       }
     },
@@ -345,42 +424,7 @@ cat > "$XRAY_CONFIG" << EOF
       {
         "type": "field",
         "domain": [
-          "domain:youtube.com",
-          "domain:googlevideo.com",
-          "domain:ytimg.com",
-          "domain:ggpht.com",
-          "domain:google.com",
-          "domain:google.ru",
-          "domain:googleapis.com",
-          "domain:gstatic.com",
-          "domain:googleusercontent.com",
-          "domain:instagram.com",
-          "domain:cdninstagram.com",
-          "domain:facebook.com",
-          "domain:fbcdn.net",
-          "domain:twitter.com",
-          "domain:x.com",
-          "domain:twimg.com",
-          "domain:linkedin.com",
-          "domain:whatsapp.com",
-          "domain:whatsapp.net",
-          "domain:telegram.org",
-          "domain:t.me",
-          "domain:discord.com",
-          "domain:discord.gg",
-          "domain:discordapp.com",
-          "domain:wikipedia.org",
-          "domain:wikimedia.org",
-          "domain:reddit.com",
-          "domain:redditmedia.com",
-          "domain:redditstatic.com",
-          "domain:github.com",
-          "domain:githubusercontent.com",
-          "domain:netflix.com",
-          "domain:nflxvideo.net",
-          "domain:spotify.com",
-          "domain:scdn.co",
-          "domain:signal.org"
+$whitelist_domains
         ],
         "outboundTag": "awg"
       }
@@ -390,6 +434,12 @@ cat > "$XRAY_CONFIG" << EOF
 EOF
 
 echo "Wrote Xray config to $XRAY_CONFIG"
+
+# Validate config before restarting
+if ! /usr/local/bin/xray run -test -c "$XRAY_CONFIG"; then
+  echo "ERROR: Xray config validation failed"
+  exit 1
+fi
 
 systemctl daemon-reload
 systemctl enable --now xray
@@ -460,15 +510,15 @@ echo "================================================================"
 echo "  VPS provisioned. Xray client connection details:"
 echo "================================================================"
 
-for i in "${!CLIENT_NAMES[@]}"; do
+for i in "${!XRAY_CLIENTS[@]}"; do
   uuid_var="UUID_${i}"
   sid_var="SHORT_ID_${i}"
-  name="${CLIENT_NAMES[$i]}"
+  name="${XRAY_CLIENTS[$i]}"
 
-  link="vless://${!uuid_var}@${VPS_IP}:${XRAY_PORT}"
+  link="vless://${!uuid_var}@${VPS_PUBLIC_IP}:${XRAY_PORT}"
   link+="?security=reality&encryption=none&type=xhttp"
-  link+="&path=${XHTTP_PATH}&fp=${FINGERPRINT}"
-  link+="&sni=${CAMOUFLAGE_DOMAIN}&pbk=${PUBLIC_KEY}"
+  link+="&path=${XHTTP_PATH}&fp=${REALITY_TLS_FINGERPRINT}"
+  link+="&sni=${REALITY_TARGET_DOMAIN}&pbk=${PUBLIC_KEY}"
   link+="&sid=${!sid_var}#${name}"
 
   echo ""
@@ -491,7 +541,7 @@ cat << EOF
       "settings": {
         "vnext": [
           {
-            "address": "$VPS_IP",
+            "address": "$VPS_PUBLIC_IP",
             "port": $XRAY_PORT,
             "users": [
               {
@@ -510,8 +560,8 @@ cat << EOF
         },
         "security": "reality",
         "realitySettings": {
-          "fingerprint": "$FINGERPRINT",
-          "serverName": "$CAMOUFLAGE_DOMAIN",
+          "fingerprint": "$REALITY_TLS_FINGERPRINT",
+          "serverName": "$REALITY_TARGET_DOMAIN",
           "publicKey": "$PUBLIC_KEY",
           "shortId": "$SHORT_ID_0"
         }
@@ -523,7 +573,7 @@ EOF
 
 echo ""
 echo "Next steps:"
-echo "  1. Log out and reconnect as $DEPLOY_USER"
+echo "  1. Log out and reconnect as $VPS_USER"
 echo "  2. Verify: docker ps, sudo iptables -L"
 echo "  3. Scan QR codes on iPhones (install qrencode for terminal QR):"
 echo "     apt-get install -y qrencode"

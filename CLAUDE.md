@@ -13,12 +13,16 @@ VPS deployment and configuration automation for a personal VPS.
 
 ```
 Home devices → Keenetic router (XKeen/Xray client)
-  → VPS1 (Xray VLESS+Reality, relay)
-    → VPS2 (Amnezia WireGuard, exit node) [future]
-      → Internet
+  → VPS1 (Xray VLESS+XHTTP+Reality)
+    ├─ whitelisted domains → AWG tunnel → Netherlands exit → Internet
+    └─ everything else    → WARP SOCKS5 → Cloudflare Moscow IP (probe protection)
 ```
 
-- **Protocol**: Xray with VLESS+XTLS-Reality
+- **Transport**: Xray VLESS + XHTTP (stream-up mode) + Reality
+- **AWG exit**: AmneziaWG 2.0 tunnel to Netherlands (Amnezia Premium), with QUIC decoy I-packets
+- **WARP fallback**: Cloudflare WARP in SOCKS5 proxy mode — default outbound to hide VPS IP from probes
+- **Whitelist**: `config/whitelist.txt` — domains routed through AWG; everything else goes through WARP
+- **AWG config**: `config/awg.conf` (gitignored) — copy from Amnezia Premium, see `config/awg.conf.example`
 - **Threat model**: government-level DPI with IP whitelisting; traffic must look like legitimate HTTPS to a whitelisted Russian service
 - **Reality camouflage target**: `ads.x5.ru` (X5 Retail Group ad platform)
   - TLS 1.3 + H2 confirmed
@@ -36,8 +40,6 @@ Home devices → Keenetic router (XKeen/Xray client)
 - **Mobile (iOS)**: 2x iPhones with Shadowrocket
 - **Client UUIDs**: separate per device (router + 2 iPhones = 3)
 - **No management panel** — raw Xray configs managed via scripts; QR codes generated from share link strings
-- **Note**: Shadowrocket may insert spaces in the Short ID when importing via share link — verify manually after import
-
 ### Split tunneling strategy
 
 Whitelist-only routing across all layers (default is DIRECT, not PROXY):
@@ -49,7 +51,7 @@ iPhone 2 (foreign apps): Shadowrocket, whitelisted domains → tunnel, rest dire
 Home SSID 1 (trusted devices): XKeen, whitelisted domains → tunnel
 Home SSID 2 (Russian app devices): direct only, no tunnel
 
-VPS1 (safety net): whitelisted foreign → VPS2, probe/IP-check domains → blackhole, rest → direct
+VPS1 (safety net): whitelisted foreign → AWG (NL), rest → WARP (Moscow Cloudflare IP)
 ```
 
 **Why whitelist-only**: Russian apps (e.g. MAX messenger) probe blocked domains

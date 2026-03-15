@@ -1,0 +1,61 @@
+# Domains routed through AmneziaWG (Netherlands exit).
+# One domain per line. Lines starting with # are ignored.
+# These are used as Xray "domain:" routing rules (matches subdomains too).
+
+# Google / YouTube
+youtube.com
+googlevideo.com
+ytimg.com
+ggpht.com
+google.com
+google.ru
+googleapis.com
+gstatic.com
+googleusercontent.com
+
+# Meta
+instagram.com
+cdninstagram.com
+facebook.com
+fbcdn.net
+whatsapp.com
+whatsapp.net
+
+# X / Twitter
+twitter.com
+x.com
+twimg.com
+
+# LinkedIn
+linkedin.com
+
+# Telegram
+telegram.org
+t.me
+
+# Discord
+discord.com
+discord.gg
+discordapp.com
+
+# Wikipedia
+wikipedia.org
+wikimedia.org
+
+# Reddit
+reddit.com
+redditmedia.com
+redditstatic.com
+
+# GitHub
+github.com
+githubusercontent.com
+
+# Streaming
+netflix.com
+nflxvideo.net
+spotify.com
+scdn.co
+
+# Signal
+signal.org

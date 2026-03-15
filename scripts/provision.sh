@@ -274,6 +274,21 @@ for i in {1..10}; do
   sleep 2
 done
 
+# ── Log rotation ────────────────────────────────────────────────────────────
+
+cat > /etc/logrotate.d/cloudflare-warp << 'LOGROTATE'
+/var/log/cloudflare-warp/*.log {
+  weekly
+  rotate 2
+  compress
+  missingok
+  notifempty
+}
+LOGROTATE
+
+# Tighten default syslog rotation (4 weeks → 2 weeks)
+sed -i 's/rotate 4/rotate 2/' /etc/logrotate.d/rsyslog
+
 # ── Xray ─────────────────────────────────────────────────────────────────────
 
 if ss -tlnp | grep -q ":${XRAY_PORT}\b" && ! ss -tlnp | grep ":${XRAY_PORT}\b" | grep -q xray; then

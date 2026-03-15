@@ -281,11 +281,7 @@ systemctl daemon-reload
 
 mkdir -p "$(dirname "$SECRETS_FILE")"
 
-if [[ -f "$SECRETS_FILE" ]]; then
-  # shellcheck source=/dev/null
-  source "$SECRETS_FILE"
-  echo "Loaded existing Xray secrets from $SECRETS_FILE"
-else
+if [[ ! -f "$SECRETS_FILE" ]]; then
   KEY_OUTPUT=$(/usr/local/bin/xray x25519)
   PRIVATE_KEY=$(echo "$KEY_OUTPUT" | awk '/PrivateKey:/ {print $NF}')
   PUBLIC_KEY=$(echo "$KEY_OUTPUT" | awk '/Password:/ {print $NF}')
@@ -294,21 +290,30 @@ else
     echo "PRIVATE_KEY=$PRIVATE_KEY"
     echo "PUBLIC_KEY=$PUBLIC_KEY"
   } > "$SECRETS_FILE"
+  chmod 600 "$SECRETS_FILE"
+  echo "Generated x25519 keypair in $SECRETS_FILE"
+fi
 
-  for i in "${!XRAY_CLIENTS[@]}"; do
+# shellcheck source=/dev/null
+source "$SECRETS_FILE"
+
+# Generate UUID + Short ID for any new clients
+for i in "${!XRAY_CLIENTS[@]}"; do
+  uuid_var="UUID_${i}"
+  if [[ -z "${!uuid_var:-}" ]]; then
     uuid=$(/usr/local/bin/xray uuid)
     short_id=$(openssl rand -hex 8)
     {
       echo "UUID_${i}=$uuid"
       echo "SHORT_ID_${i}=$short_id"
     } >> "$SECRETS_FILE"
-  done
+    echo "Generated secrets for client ${XRAY_CLIENTS[$i]} (index $i)"
+  fi
+done
 
-  chmod 600 "$SECRETS_FILE"
-  # shellcheck source=/dev/null
-  source "$SECRETS_FILE"
-  echo "Generated new Xray secrets in $SECRETS_FILE"
-fi
+# Reload after appending new entries
+# shellcheck source=/dev/null
+source "$SECRETS_FILE"
 
 # ── Xray config ──────────────────────────────────────────────────────────────
 

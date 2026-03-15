@@ -11,7 +11,7 @@ VPS_USER="mike"                  # non-root user created on the VPS
 
 XRAY_PORT=443
 XRAY_VERSION=""                  # empty = latest stable
-XRAY_CLIENTS=("router" "iphone-1" "iphone-2")
+XRAY_CLIENTS=("391" "14" "Mikhail" "Alexandra" "Alexey" "Janna")
 
 # ── Xray transport (XHTTP + Reality) ───────────────────────────────────────
 

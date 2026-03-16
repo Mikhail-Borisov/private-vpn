@@ -3,3 +3,4 @@
 !*.env.example
 config/awg-*.conf
 shadowrocket.conf
+xkeen-out/

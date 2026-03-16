@@ -137,6 +137,21 @@ if systemctl is-enabled "awg-quick@awg0" &>/dev/null; then
   echo "Removed legacy awg0 tunnel"
 fi
 
+# Stop AWG tunnels that are no longer in AWG_TUNNELS
+for conf in "$AWG_CONF_DIR"/awg-*.conf; do
+  [[ -f "$conf" ]] || continue
+  iface=$(basename "$conf" .conf)
+  tunnel="${iface#awg-}"
+  found=0
+  for t in "${AWG_TUNNELS[@]}"; do [[ "$t" == "$tunnel" ]] && found=1 && break; done
+  if [[ $found -eq 0 ]]; then
+    awg-quick down "$iface" 2>/dev/null || true
+    systemctl disable "awg-quick@${iface}" 2>/dev/null || true
+    rm -f "$conf"
+    echo "Removed stale tunnel $iface"
+  fi
+done
+
 awg_metric=1000
 for tunnel in "${AWG_TUNNELS[@]}"; do
   iface="awg-${tunnel}"
@@ -186,10 +201,20 @@ for i, p in enumerate(pkts, 1): print(f'I{i} = <b 0x{p}>')
 
   chmod 600 "$vps_conf"
 
-  # (Re)start the tunnel
+  # (Re)start the tunnel detached from SSH to survive route changes
   awg-quick down "$iface" 2>/dev/null || true
-  awg-quick up "$iface"
+  nohup awg-quick up "$iface" &>/dev/null &
+  pid=$!
   systemctl enable "awg-quick@${iface}"
+
+  # Wait for interface to appear (up to 10s)
+  for _attempt in $(seq 1 20); do
+    if ip link show "$iface" &>/dev/null; then
+      break
+    fi
+    sleep 0.5
+  done
+  wait "$pid" 2>/dev/null || true
 
   if ip link show "$iface" &>/dev/null; then
     echo "AmneziaWG tunnel $iface is up"

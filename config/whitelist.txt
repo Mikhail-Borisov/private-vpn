@@ -13,12 +13,30 @@ google.ru
 googleapis.com
 gstatic.com
 googleusercontent.com
+googlesyndication.com
+googletagmanager.com
+googleadservices.com
+google-analytics.com
+googleanalytics.com
+gvt1.com
+gvt2.com
+gvt3.com
+1e100.net
 
 # Meta
 instagram.com
 cdninstagram.com
 facebook.com
+facebook.net
 fbcdn.net
+fbsbx.com
+fb.com
+fb.me
+messenger.com
+meta.com
+meta.ai
+threads.net
+accountkit.com
 whatsapp.com
 whatsapp.net
 
@@ -78,3 +96,120 @@ icloud.com
 
 # Signal
 signal.org
+whispersystems.org
+
+# AI assistants — Anthropic/Claude
+anthropic.com
+claude.ai
+claude.com
+claudeusercontent.com
+statsigapi.net
+sentry.io
+segment.io
+segment.com
+# Anthropic outbound IP range
+160.79.104.0/21
+
+# AI assistants — OpenAI
+openai.com
+chatgpt.com
+oaistatic.com
+oaiusercontent.com
+
+# AI assistants — Google
+gemini.google.com
+generativelanguage.googleapis.com
+
+# Notion
+notion.so
+notion.com
+notion-static.com
+
+# Medium / Substack
+medium.com
+substack.com
+substackcdn.com
+
+# Soundcloud
+soundcloud.com
+sndcdn.com
+
+# Twitch
+twitch.tv
+twitchcdn.net
+jtvnw.net
+
+# Pinterest
+pinterest.com
+pinimg.com
+
+# Snapchat
+snapchat.com
+snap.com
+snapkit.co
+
+# TikTok (international version)
+tiktok.com
+tiktokcdn.com
+musical.ly
+
+# Viber
+viber.com
+viber.media
+
+# Zello
+zello.com
+
+# ProtonMail / ProtonVPN
+proton.me
+protonmail.com
+protonvpn.com
+
+# NordVPN / Mullvad / other VPN sites
+nordvpn.com
+mullvad.net
+expressvpn.com
+
+# Privacy tools
+privacyguides.org
+torproject.org
+
+# News / media blocked in Russia
+bbc.co.uk
+bbc.com
+bbci.co.uk
+dw.com
+svoboda.org
+currenttime.tv
+meduza.io
+mediazona.ca
+theins.ru
+novayagazeta.eu
+
+# Rutracker
+rutracker.org
+
+# Archive.org
+archive.org
+
+# Imgur
+imgur.com
+
+# Patreon / Buy Me a Coffee
+patreon.com
+buymeacoffee.com
+
+# Grammarly
+grammarly.com
+
+# Quora
+quora.com
+
+# Slideshare
+slideshare.net
+
+# Dailymotion
+dailymotion.com
+
+# SteamDB / game-related
+steamdb.info

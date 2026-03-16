@@ -24,7 +24,7 @@ REALITY_TLS_FINGERPRINT="chrome"
 # Tunnel names — each must have a matching config/awg-{name}.conf file.
 # Creates interfaces awg-{name} on the VPS.
 
-AWG_TUNNELS=("nl" "fi")
+AWG_TUNNELS=("fi")
 AWG_BALANCER="leastPing"         # leastPing, leastLoad, or random
 
 # ── Cloudflare WARP ─────────────────────────────────────────────────────────

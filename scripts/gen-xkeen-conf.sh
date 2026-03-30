@@ -59,17 +59,14 @@ outbounds_json=$(cat <<EOF
               {
                 "id": "$CLIENT_UUID",
                 "encryption": "none",
-                "flow": ""
+                "flow": "xtls-rprx-vision"
               }
             ]
           }
         ]
       },
       "streamSettings": {
-        "network": "xhttp",
-        "xhttpSettings": {
-          "path": "$XHTTP_PATH"
-        },
+        "network": "tcp",
         "security": "reality",
         "realitySettings": {
           "fingerprint": "$REALITY_TLS_FINGERPRINT",

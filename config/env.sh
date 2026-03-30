@@ -4,8 +4,9 @@
 # ── VPS ─────────────────────────────────────────────────────────────────────
 
 VPS_SSH="ya"                     # SSH target for deployment (alias or user@host)
-VPS_PUBLIC_IP="158.160.212.108"  # used in client share links
+VPS_PUBLIC_IP="84.252.134.91"   # used in client share links
 VPS_USER="mike"                  # non-root user created on the VPS
+SSH_PORT=41991                   # non-standard to avoid probe fingerprinting
 
 # ── Xray ────────────────────────────────────────────────────────────────────
 
@@ -13,10 +14,9 @@ XRAY_PORT=443
 XRAY_VERSION=""                  # empty = latest stable
 XRAY_CLIENTS=("391" "14" "Mikhail" "Alexandra" "Alexey" "Janna")
 
-# ── Xray transport (XHTTP + Reality) ───────────────────────────────────────
+# ── Xray transport (TCP + Vision + Reality) ───────────────────────────────
 
-XHTTP_PATH="/api/v1/health"
-REALITY_TARGET_DOMAIN="ads.x5.ru"
+REALITY_TARGET_DOMAIN="sberbank.ru"
 REALITY_TARGET_PORT=443
 REALITY_TLS_FINGERPRINT="chrome"
 

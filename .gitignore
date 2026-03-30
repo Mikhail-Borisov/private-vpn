@@ -4,3 +4,4 @@
 config/awg-*.conf
 shadowrocket.conf
 xkeen-out/
+singbox-out/

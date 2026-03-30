@@ -2,7 +2,7 @@
 # Provisions and configures an Ubuntu 24.04 VPS:
 #   - System hardening (SSH, firewall, fail2ban)
 #   - Docker
-#   - Xray VLESS+Reality
+#   - Xray VLESS+TCP+Vision+Reality
 # Idempotent — safe to re-run. Xray secrets are generated once and preserved.
 # Run as root on the target VPS.
 set -euo pipefail
@@ -69,10 +69,10 @@ chmod 600 "/home/$VPS_USER/.ssh/authorized_keys"
 
 rm -f /etc/ssh/sshd_config.d/50-cloud-init.conf
 
-printf 'PasswordAuthentication no\nPermitRootLogin no\n' \
+printf 'Port %s\nPasswordAuthentication no\nPermitRootLogin no\n' "$SSH_PORT" \
   > /etc/ssh/sshd_config.d/90-hardening.conf
 
-systemctl restart ssh
+# sshd restart is deferred until after firewall rules allow the new port
 
 # ── Journald retention ───────────────────────────────────────────────────────
 
@@ -385,7 +385,7 @@ for i in "${!XRAY_CLIENTS[@]}"; do
     {
       "id": "${!uuid_var}",
       "email": "${XRAY_CLIENTS[$i]}",
-      "flow": ""
+      "flow": "xtls-rprx-vision"
     }
 ENTRY
   )
@@ -469,11 +469,7 @@ cat > "$XRAY_CONFIG" << EOF
         "decryption": "none"
       },
       "streamSettings": {
-        "network": "xhttp",
-        "xhttpSettings": {
-          "path": "$XHTTP_PATH",
-          "mode": "stream-up"
-        },
+        "network": "tcp",
         "security": "reality",
         "realitySettings": {
           "show": false,
@@ -569,11 +565,14 @@ iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED -j ACCEPT
 iptables -A INPUT -m conntrack --ctstate INVALID -j DROP
 
-iptables -A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
+iptables -A INPUT -p tcp --dport $SSH_PORT -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
 iptables -A INPUT -p tcp --dport $XRAY_PORT -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
-iptables -A INPUT -p icmp --icmp-type echo-request -j ACCEPT
+# ICMP disabled — matches sberbank.ru reference profile (no ping reply)
 
 netfilter-persistent save
+
+# Restart sshd now that the firewall allows the new port
+systemctl restart ssh
 
 # ── Firewall (IPv6) ─────────────────────────────────────────────────────────
 
@@ -586,9 +585,9 @@ ip6tables -A INPUT -i lo -j ACCEPT
 ip6tables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 ip6tables -A INPUT -m conntrack --ctstate INVALID -j DROP
 
-ip6tables -A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
+ip6tables -A INPUT -p tcp --dport $SSH_PORT -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
 ip6tables -A INPUT -p tcp --dport $XRAY_PORT -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
-ip6tables -A INPUT -p icmpv6 --icmpv6-type echo-request -j ACCEPT
+# ICMPv6 disabled — matches sberbank.ru reference profile
 
 netfilter-persistent save
 
@@ -622,8 +621,8 @@ for i in "${!XRAY_CLIENTS[@]}"; do
   name="${XRAY_CLIENTS[$i]}"
 
   link="vless://${!uuid_var}@${VPS_PUBLIC_IP}:${XRAY_PORT}"
-  link+="?security=reality&encryption=none&type=xhttp"
-  link+="&path=${XHTTP_PATH}&fp=${REALITY_TLS_FINGERPRINT}"
+  link+="?security=reality&encryption=none&type=tcp"
+  link+="&flow=xtls-rprx-vision&fp=${REALITY_TLS_FINGERPRINT}"
   link+="&sni=${REALITY_TARGET_DOMAIN}&pbk=${PUBLIC_KEY}"
   link+="&sid=${!sid_var}#${name}"
 
@@ -653,17 +652,14 @@ cat << EOF
               {
                 "id": "$UUID_0",
                 "encryption": "none",
-                "flow": ""
+                "flow": "xtls-rprx-vision"
               }
             ]
           }
         ]
       },
       "streamSettings": {
-        "network": "xhttp",
-        "xhttpSettings": {
-          "path": "$XHTTP_PATH"
-        },
+        "network": "tcp",
         "security": "reality",
         "realitySettings": {
           "fingerprint": "$REALITY_TLS_FINGERPRINT",

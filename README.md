@@ -16,6 +16,11 @@ Whitelist-only routing: only domains/CIDRs listed in `config/whitelist.txt`
 go through the AWG tunnel. Everything else exits via WARP to keep the VPS IP
 hidden from probes.
 
+## Split-tunneling lists
+
+- [ISP by default](openwrt/isp-default/README.md) lists selected destinations for the VPN and Russian service exceptions for the ISP. Unmatched traffic uses the ISP. The profile includes domain suffixes and separate IPv4 and IPv6 CIDRs.
+- [VPN by default](openwrt/ru-direct/README.md) sends Russian destinations through the ISP and other LAN Internet traffic through the VPN.
+
 ## Prerequisites
 
 - Ubuntu 24.04 VPS with SSH access

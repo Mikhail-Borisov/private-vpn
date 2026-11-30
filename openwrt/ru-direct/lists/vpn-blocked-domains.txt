@@ -1,0 +1,15 @@
+apple.com
+ggpht.com
+github.com
+google.com
+google.ru
+googleapis.com
+googlevideo.com
+gstatic.com
+gvt1.com
+icloud.com
+ubs.com
+youtu.be
+youtube-nocookie.com
+youtube.com
+ytimg.com

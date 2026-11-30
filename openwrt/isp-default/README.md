@@ -36,4 +36,4 @@ The IPv6 lists cover the following services and networks. Additional services in
 
 Provider feeds were read on **2026-11-30**. For each ASN above, the IPv4 routes it originated on **2026-11-04** were covered by the saved IPv4 policy for that route. The IPv6 selection uses the **2026-11-30 00:00 UTC** RIPE RIS dump, with `types=o` and `noise=filter`. Overlapping and adjacent ranges were combined only where the address coverage stayed identical. [Example IPv4 scope check](https://stat.ripe.net/data/ris-prefixes/data.json?resource=AS47541&query_time=2026-11-04T00:00:00&list_prefixes=true&types=o&noise=filter&af=v4) · [Example IPv6 input](https://stat.ripe.net/data/ris-prefixes/data.json?resource=AS47541&query_time=2026-11-30T00:00:00&list_prefixes=true&types=o&noise=filter&af=v6)
 
-To verify all seven files against the [SHA-256 manifest](lists.sha256), run `sha256sum -c lists.sha256` from this directory. The [VPN-by-default profile](../ru-direct/README.md) uses the opposite fallback for unmatched traffic.
+To route unmatched traffic through the VPN, use the [VPN-by-default profile](../ru-direct/README.md).

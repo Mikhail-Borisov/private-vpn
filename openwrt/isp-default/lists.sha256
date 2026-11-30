@@ -1,5 +1,7 @@
 0c5e9799b57eae900e65f13db70d0186183b446703e9bb9e53e36577fb1b5b4e  lists/vpn-blocked-domains.txt
 a5223f362ee422fc7da5a4c9f55edb3a5aee38f9300c71888cdce6f4c5d8a8e3  lists/vpn-cidrs-v4.txt
+484f541fc0cea3b2aab9ac46b45ab15056fb8a31e0aaf7283a1ce9d65f7a8799  lists/vpn-cidrs-v6.txt
 300becf067b2cb40f3cd9d0b5d1b8c0fad29c2b2cf9abeb122a46665edda2ae4  lists/vpn-services-domains.txt
 b892368a17ea281e8114f38ad5ea1d487f9c2f8e9e74d5f52b40d209bcd8d06b  lists/wan-russian-cidrs-v4.txt
+af3e9289591c339cb163bb3495425a67bb80297c3d612125c328534f39d3f0e0  lists/wan-russian-cidrs-v6.txt
 2ea96491389cad650b7a0d10021371f402d140a740449433807f5d0c55895809  lists/wan-russian-domains.txt

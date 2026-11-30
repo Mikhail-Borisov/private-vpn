@@ -16,10 +16,10 @@ Whitelist-only routing: only domains/CIDRs listed in `config/whitelist.txt`
 go through the AWG tunnel. Everything else exits via WARP to keep the VPS IP
 hidden from probes.
 
-## Flint 2 routing profiles
+## Split-tunneling lists
 
-- [ISP by default](openwrt/isp-default/README.md) sends selected LAN destinations through the VPN. Unmatched traffic uses the Flint's WAN.
-- [VPN by default](openwrt/ru-direct/README.md) sends Russian destinations through WAN and other LAN Internet traffic through the VPN.
+- [ISP by default](openwrt/isp-default/README.md) lists selected destinations for the VPN and Russian service exceptions for the ISP. Unmatched traffic uses the ISP. The profile includes domain suffixes and separate IPv4 and IPv6 CIDRs.
+- [VPN by default](openwrt/ru-direct/README.md) sends Russian destinations through the ISP and other LAN Internet traffic through the VPN.
 
 ## Prerequisites
 

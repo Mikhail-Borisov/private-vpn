@@ -1,0 +1,5 @@
+https://archive.openwrt.org/releases/25.12.6/targets/mediatek/filogic/packages/packages.adb
+https://archive.openwrt.org/releases/25.12.6/targets/mediatek/filogic/kmods/6.12.112-1-f0a7348f9cb959e1bf4d0447669b031e/packages.adb
+https://archive.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/base/packages.adb
+https://archive.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/packages/packages.adb
+https://archive.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/luci/packages.adb

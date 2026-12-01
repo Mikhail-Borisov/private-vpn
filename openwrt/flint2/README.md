@@ -1,8 +1,8 @@
 # Rebuild a Flint 2
 
-`install.sh` recreates this router on a GL.iNet GL-MT6000 running **OpenWrt 25.12.6, mediatek/filogic**. It uses the firmware's shell, apk, ucode and boot-time configuration restore. The public kit pins full `wpad-mbedtls` and `usteer` for Wi-Fi steering, the Argon theme and Vantage dashboard for LuCI, `nlbwmon` and its LuCI page for per-device traffic totals, and `tcpdump-mini`, `iperf3`, `bind-dig` and `mtr-nojson` for diagnostics.
+`install.sh` recreates this router on a GL.iNet GL-MT6000 running **OpenWrt 25.12.6, mediatek/filogic**. It uses the firmware's shell, apk, ucode and boot-time configuration restore. The public kit pins full `wpad-mbedtls` and `usteer` for Wi-Fi steering, the Vantage theme and dashboard for LuCI, `nlbwmon` and its LuCI page for per-device traffic totals, and `tcpdump-mini`, `iperf3`, `bind-dig` and `mtr-nojson` for diagnostics.
 
-Use a fresh private capture from the configured Flint to reproduce its hostname, Cloudflare DNS upstreams, VPN domain lists, Wi-Fi steering, bandwidth monitor settings and Vantage client nicknames. Keep the matching installer revision with each capture. For earlier captures, use `1519278` for a capture with bandwidth monitoring, `82bfe3b` for a capture with band steering, or `4cafdbe` for the original kit.
+Use a fresh private capture from the configured Flint to reproduce its hostname, Cloudflare DNS upstreams, VPN domain lists, Wi-Fi steering, bandwidth monitor settings, Vantage theme and client nicknames. Keep the matching installer revision with each capture. For earlier captures, use `2ee7c1e` for a capture with Argon and the Vantage dashboard, `1519278` for a capture with bandwidth monitoring, `82bfe3b` for a capture with band steering, or `4cafdbe` for the original kit.
 
 ## Capture the configured Flint
 
@@ -25,7 +25,7 @@ An identical capture at the same path succeeds. For a changed configuration, cho
 
 ## Install on fresh OpenWrt
 
-Point `flint-new` at the fresh router with root SSH access. Allow the router to finish its initial boot first. The first package install needs HTTPS access to the OpenWrt and AmneziaWG feeds and the pinned GitHub releases for Argon and Vantage. It installs the signed feed packages first, replacing stock dnsmasq with dnsmasq-full and basic wpad with full wpad in one transaction. It then installs the two release APKs offline after verifying their SHA-256 digests. DNS and Wi-Fi may briefly restart. An Ethernet connection keeps SSH available across a radio restart.
+Point `flint-new` at the fresh router with root SSH access. Allow the router to finish its initial boot first. The first package install needs HTTPS access to the OpenWrt and AmneziaWG feeds and the pinned Vantage GitHub release. It installs the signed feed packages first, replacing stock dnsmasq with dnsmasq-full and basic wpad with full wpad in one transaction. It then installs the two Vantage release APKs offline after verifying their SHA-256 digests. DNS and Wi-Fi may briefly restart. An Ethernet connection keeps SSH available across a radio restart.
 
 ```powershell
 $target = ssh flint-new 'mktemp -d /root/flint2.XXXXXX'
@@ -57,13 +57,19 @@ ssh flint-restored '/etc/init.d/nlbwmon status && nlbw -c show -g ip'
 
 `check` exits 0 when the captured paths, service settings and pinned packages match, 1 for drift or a pending reboot, and 2 for an invalid input or unsupported target. A healthy `apply` prints `Already current.` and performs no persistent writes, package transactions or service restarts. The separate `dns-check` exercises the current upstream connections. For a capture of 391 with steering enabled, `usteer local_info` should show both radios on the `391` SSID.
 
-Open **Dashboard** in LuCI to check Vantage and its captured device nicknames. The `/etc/config/luci` capture selects the active theme.
+Open **Dashboard** in LuCI to check Vantage and its captured device nicknames. The `/etc/config/luci` capture selects the active theme. The installer includes `ethtool` for hardware counters on the five LAN ports and `umdns` for names advertised by LAN clients over mDNS. Check these directly with `ubus call luci.vantage.ports counters` and `ubus call umdns hosts`.
+
+Use **Status → Dashboard** for the official OpenWrt dashboard and **Network → Usteer** for Wi-Fi steering. Under **Statistics → Graphs**, 391 samples CPU, memory, load and traffic on LAN (`br-lan`) and WAN (`eth1`) every 30 seconds. These graphs live in RAM and start over on reboot.
 
 On 391, **Services → Bandwidth Monitor** shows traffic totals for LAN clients. The monitor saves to `/srv/nlbwmon` hourly and keeps ten monthly periods. The router retains those files across reboots. A fresh restore starts its own usage history.
 
 ## Reapplying and recovery
 
 `apply` validates the private bundle and checks the board, firmware release and kernel package ABI. For configuration changes it publishes a complete archive at `/sysupgrade.tgz` on the writable overlay. OpenWrt extracts it during preinit, before networking starts, and clears it at boot completion. Boot service settings are restored through OpenWrt's UCI defaults mechanism.
+
+On a target provisioned with the previous kit, `apply` installs Vantage before removing the exact Argon release pin used by that kit.
+
+Before using an upgraded target as a donor, run `sh packages.sh source-check` from the kit. The previous kit explicitly pinned `coreutils`, `coreutils-timeout`, `flock`, `wget-ssl` and `ucode-mod-math`. If it reports these as unmanaged, preview `apk --simulate del` with the names you no longer need, then use `apk del` for the same names. APK keeps any packages required by the remaining constraints. Add any extra package constraints you intend to reproduce to the kit before capturing.
 
 If staging is interrupted, rerun `apply` with the same bundle. A repeat before reboot recognizes an already-staged archive. A pending archive from a different restore must be resolved separately. The installer also checks for pending UCI edits and coordinates with the router's profile switcher and routing-list updater. Captured paths define the scope of configuration reconciliation.
 

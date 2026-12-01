@@ -123,8 +123,6 @@ set -- 'dnsmasq-full=2.93-r4' 'smartdns=46.1-r1' 'pbr=1.2.2-r20' \
     'usteer=2025.10.04~1d6524c6-r1' 'wpad-mbedtls=2025.08.26~ca266cc2-r7' \
     'libubox20260213=2026.11.02~ff13b89e-r1' 'bind-dig=9.20.31-r1' \
     'mtr-nojson=0.95-r3' 'ethtool=6.15-r1' 'umdns=2026.10.04~defe7ccf-r1' \
-    'nlbwmon=2025.06.02~29236be6-r1' \
-    'luci-app-nlbwmon=26.331.75246~a3a5e96' \
     'luci-app-statistics=26.331.75246~a3a5e96' 'luci-app-usteer=26.331.75246~a3a5e96' \
     'luci-mod-dashboard=26.331.75246~a3a5e96' \
     'ucode-mod-rtnl=2026.07.09~b885dd0f-r3' 'ucode-mod-nl80211=2026.07.09~b885dd0f-r3'
@@ -132,6 +130,7 @@ set -- 'dnsmasq-full=2.93-r4' 'smartdns=46.1-r1' 'pbr=1.2.2-r20' \
 versions_ready=0
 ui_ready=0
 previous_theme_pinned=0
+monitor_packages=$(awk -F: '$1 == "P" && ($2 == "nlbwmon" || $2 == "luci-app-nlbwmon") { print $2 }' "$db")
 broken=''
 if installed "$@"; then versions_ready=1; fi
 if ui_packages_ready; then ui_ready=1; fi
@@ -141,6 +140,7 @@ if [ "$versions_ready$ui_ready" = 11 ]; then
 fi
 
 if [ "$mode" = source-check ]; then
+    [ -z "$monitor_packages" ] || die 'Remove Bandwidth Monitor before capturing.'
     [ "$versions_ready$ui_ready" = 11 ] && [ -z "$broken" ] ||
         die 'The donor package set differs from the supported versions or needs repair.'
     printf '%s  %s\n' a1a032c9db9d9d607b7ee2eed72e29016e38d7b97feb79c0e0ed50cf6a6a6b34 /rom/etc/apk/world |
@@ -183,6 +183,7 @@ printf '%s  %s\n' 27d61d827d64ccf2f46dce5f52aec6279404d4a00686dafb22f52f3b4ee675
 packages_ready=0
 if [ "$versions_ready" = 1 ] && pinned_in_world "$@"; then packages_ready=1; fi
 if [ "$mode" = check ]; then
+    [ -z "$monitor_packages" ] || exit 1
     [ "$packages_ready$ui_ready$previous_theme_pinned" = 110 ] && [ -z "$broken" ] &&
         public_file_matches "$inputs/$awg_key" "/etc/apk/keys/$awg_key" &&
         public_file_matches "$inputs/awg.list" /etc/apk/repositories.d/awg.list || exit 1
@@ -226,6 +227,13 @@ if pinned_in_world "$previous_theme_pin"; then
     # the explicit constraints and dependencies of the remaining packages.
     apk --repositories-file /dev/null --no-network --wait 10 del "$previous_theme" 9<&-
     ! pinned_in_world "$previous_theme_pin" || die 'The previous theme pin was not removed.'
+fi
+
+if [ -n "$monitor_packages" ]; then
+    apk --repositories-file /dev/null --no-network --wait 10 del $monitor_packages 9<&-
+    if grep -Eq '^P:(nlbwmon|luci-app-nlbwmon)$' "$db"; then
+        die 'Another installed package still requires Bandwidth Monitor.'
+    fi
 fi
 
 install_public_file "$inputs/$awg_key" "/etc/apk/keys/$awg_key"

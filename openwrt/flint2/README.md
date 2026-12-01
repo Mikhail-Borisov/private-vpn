@@ -1,8 +1,8 @@
 # Rebuild a Flint 2
 
-`install.sh` recreates this router on a GL.iNet GL-MT6000 running **OpenWrt 25.12.6, mediatek/filogic**. It uses the firmware's shell, apk, ucode and boot-time configuration restore. The public kit pins full `wpad-mbedtls` and `usteer` for Wi-Fi steering, the Vantage theme and dashboard for LuCI, `nlbwmon` and its LuCI page for per-device traffic totals, and `tcpdump-mini`, `iperf3`, `bind-dig` and `mtr-nojson` for diagnostics.
+`install.sh` recreates this router on a GL.iNet GL-MT6000 running **OpenWrt 25.12.6, mediatek/filogic**. It uses the firmware's shell, apk, ucode and boot-time configuration restore. The public kit pins full `wpad-mbedtls` and `usteer` for Wi-Fi steering, the Vantage theme and dashboard, LuCI Statistics, and `tcpdump-mini`, `iperf3`, `bind-dig` and `mtr-nojson` for diagnostics.
 
-Use a fresh private capture from the configured Flint to reproduce its hostname, Cloudflare DNS upstreams, VPN domain lists, Wi-Fi steering, bandwidth monitor settings, Vantage theme and client nicknames. Keep the matching installer revision with each capture. For earlier captures, use `2ee7c1e` for a capture with Argon and the Vantage dashboard, `1519278` for a capture with bandwidth monitoring, `82bfe3b` for a capture with band steering, or `4cafdbe` for the original kit.
+Use a fresh private capture from the configured Flint to reproduce its hostname, Cloudflare DNS upstreams, VPN domain lists, Wi-Fi steering, statistics settings, Vantage theme and client nicknames. Keep the matching installer revision with each capture. Use `1a651c9` for captures with Vantage, Statistics and Bandwidth Monitor. For earlier captures, use `2ee7c1e` for Argon and the Vantage dashboard, `1519278` for bandwidth monitoring, `82bfe3b` for band steering, or `4cafdbe` for the original kit.
 
 ## Capture the configured Flint
 
@@ -52,7 +52,7 @@ ssh flint-restored 'vpn status && dns-check active'
 ssh flint-restored '/etc/init.d/usteer status && ubus call usteer local_info'
 ssh flint-restored 'tcpdump --version && iperf3 --version'
 ssh flint-restored 'dig @127.0.0.1 example.org A +tries=1 +time=4 && mtr --version'
-ssh flint-restored '/etc/init.d/nlbwmon status && nlbw -c show -g ip'
+ssh flint-restored '/etc/init.d/collectd status'
 ```
 
 `check` exits 0 when the captured paths, service settings and pinned packages match, 1 for drift or a pending reboot, and 2 for an invalid input or unsupported target. A healthy `apply` prints `Already current.` and performs no persistent writes, package transactions or service restarts. The separate `dns-check` exercises the current upstream connections. For a capture of 391 with steering enabled, `usteer local_info` should show both radios on the `391` SSID.
@@ -61,13 +61,11 @@ Open **Dashboard** in LuCI to check Vantage and its captured device nicknames. T
 
 Use **Status → Dashboard** for the official OpenWrt dashboard and **Network → Usteer** for Wi-Fi steering. Under **Statistics → Graphs**, 391 samples CPU, memory, load and traffic on LAN (`br-lan`) and WAN (`eth1`) every 30 seconds. These graphs live in RAM and start over on reboot.
 
-On 391, **Services → Bandwidth Monitor** shows traffic totals for LAN clients. The monitor saves to `/srv/nlbwmon` hourly and keeps ten monthly periods. The router retains those files across reboots. A fresh restore starts its own usage history.
-
 ## Reapplying and recovery
 
 `apply` validates the private bundle and checks the board, firmware release and kernel package ABI. For configuration changes it publishes a complete archive at `/sysupgrade.tgz` on the writable overlay. OpenWrt extracts it during preinit, before networking starts, and clears it at boot completion. Boot service settings are restored through OpenWrt's UCI defaults mechanism.
 
-On a target provisioned with the previous kit, `apply` installs Vantage before removing the exact Argon release pin used by that kit.
+On a target provisioned with the previous kit, `apply` uninstalls Bandwidth Monitor and its LuCI page. It also installs Vantage before removing the exact Argon release pin used by older kits.
 
 Before using an upgraded target as a donor, run `sh packages.sh source-check` from the kit. The previous kit explicitly pinned `coreutils`, `coreutils-timeout`, `flock`, `wget-ssl` and `ucode-mod-math`. If it reports these as unmanaged, preview `apk --simulate del` with the names you no longer need, then use `apk del` for the same names. APK keeps any packages required by the remaining constraints. Add any extra package constraints you intend to reproduce to the kit before capturing.
 

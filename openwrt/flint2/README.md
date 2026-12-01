@@ -59,13 +59,15 @@ ssh flint-restored '/etc/init.d/nlbwmon status && nlbw -c show -g ip'
 
 Open **Dashboard** in LuCI to check Vantage and its captured device nicknames. The `/etc/config/luci` capture selects the active theme. The installer includes `ethtool` for hardware counters on the five LAN ports and `umdns` for names advertised by LAN clients over mDNS. Check these directly with `ubus call luci.vantage.ports counters` and `ubus call umdns hosts`.
 
+Use **Status → Dashboard** for the official OpenWrt dashboard and **Network → Usteer** for Wi-Fi steering. Under **Statistics → Graphs**, 391 samples CPU, memory, load and traffic on LAN (`br-lan`) and WAN (`eth1`) every 30 seconds. These graphs live in RAM and start over on reboot.
+
 On 391, **Services → Bandwidth Monitor** shows traffic totals for LAN clients. The monitor saves to `/srv/nlbwmon` hourly and keeps ten monthly periods. The router retains those files across reboots. A fresh restore starts its own usage history.
 
 ## Reapplying and recovery
 
 `apply` validates the private bundle and checks the board, firmware release and kernel package ABI. For configuration changes it publishes a complete archive at `/sysupgrade.tgz` on the writable overlay. OpenWrt extracts it during preinit, before networking starts, and clears it at boot completion. Boot service settings are restored through OpenWrt's UCI defaults mechanism.
 
-On a target provisioned with the previous kit, `apply` installs Vantage before removing the exact Argon release pin used by that kit. It also removes the optional official dashboard (`luci-mod-dashboard`) if installed.
+On a target provisioned with the previous kit, `apply` installs Vantage before removing the exact Argon release pin used by that kit.
 
 Before using an upgraded target as a donor, run `sh packages.sh source-check` from the kit. The previous kit explicitly pinned `coreutils`, `coreutils-timeout`, `flock`, `wget-ssl` and `ucode-mod-math`. If it reports these as unmanaged, preview `apk --simulate del` with the names you no longer need, then use `apk del` for the same names. APK keeps any packages required by the remaining constraints. Add any extra package constraints you intend to reproduce to the kit before capturing.
 

@@ -50,10 +50,6 @@ installed() {
     ' "$db"
 }
 
-official_dashboard_installed() {
-    grep -Fxq 'P:luci-mod-dashboard' "$db"
-}
-
 pinned_in_world() {
     for pin do grep -Fqx -e "$pin" /etc/apk/world || return 1; done
 }
@@ -129,6 +125,8 @@ set -- 'dnsmasq-full=2.93-r4' 'smartdns=46.1-r1' 'pbr=1.2.2-r20' \
     'mtr-nojson=0.95-r3' 'ethtool=6.15-r1' 'umdns=2026.10.04~defe7ccf-r1' \
     'nlbwmon=2025.06.02~29236be6-r1' \
     'luci-app-nlbwmon=26.331.75246~a3a5e96' \
+    'luci-app-statistics=26.331.75246~a3a5e96' 'luci-app-usteer=26.331.75246~a3a5e96' \
+    'luci-mod-dashboard=26.331.75246~a3a5e96' \
     'ucode-mod-rtnl=2026.07.09~b885dd0f-r3' 'ucode-mod-nl80211=2026.07.09~b885dd0f-r3'
 
 versions_ready=0
@@ -143,7 +141,6 @@ if [ "$versions_ready$ui_ready" = 11 ]; then
 fi
 
 if [ "$mode" = source-check ]; then
-    if official_dashboard_installed; then die 'Remove luci-mod-dashboard before capturing.'; fi
     [ "$versions_ready$ui_ready" = 11 ] && [ -z "$broken" ] ||
         die 'The donor package set differs from the supported versions or needs repair.'
     printf '%s  %s\n' a1a032c9db9d9d607b7ee2eed72e29016e38d7b97feb79c0e0ed50cf6a6a6b34 /rom/etc/apk/world |
@@ -186,7 +183,6 @@ printf '%s  %s\n' 27d61d827d64ccf2f46dce5f52aec6279404d4a00686dafb22f52f3b4ee675
 packages_ready=0
 if [ "$versions_ready" = 1 ] && pinned_in_world "$@"; then packages_ready=1; fi
 if [ "$mode" = check ]; then
-    if official_dashboard_installed; then exit 1; fi
     [ "$packages_ready$ui_ready$previous_theme_pinned" = 110 ] && [ -z "$broken" ] &&
         public_file_matches "$inputs/$awg_key" "/etc/apk/keys/$awg_key" &&
         public_file_matches "$inputs/awg.list" /etc/apk/repositories.d/awg.list || exit 1
@@ -230,11 +226,6 @@ if pinned_in_world "$previous_theme_pin"; then
     # the explicit constraints and dependencies of the remaining packages.
     apk --repositories-file /dev/null --no-network --wait 10 del "$previous_theme" 9<&-
     ! pinned_in_world "$previous_theme_pin" || die 'The previous theme pin was not removed.'
-fi
-
-if official_dashboard_installed; then
-    apk --repositories-file /dev/null --no-network --wait 10 del luci-mod-dashboard 9<&-
-    if official_dashboard_installed; then die 'A remaining package still requires luci-mod-dashboard.'; fi
 fi
 
 install_public_file "$inputs/$awg_key" "/etc/apk/keys/$awg_key"

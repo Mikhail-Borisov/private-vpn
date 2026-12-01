@@ -1,8 +1,8 @@
 # Rebuild a Flint 2
 
-`install.sh` recreates this router on a GL.iNet GL-MT6000 running **OpenWrt 25.12.6, mediatek/filogic**. It uses the firmware's shell, apk, ucode and boot-time configuration restore. The public kit pins the packages, including full `wpad-mbedtls` and `usteer` for band steering, plus `tcpdump-mini` and `iperf3` for diagnostics.
+`install.sh` recreates this router on a GL.iNet GL-MT6000 running **OpenWrt 25.12.6, mediatek/filogic**. It uses the firmware's shell, apk, ucode and boot-time configuration restore. The public kit pins full `wpad-mbedtls` and `usteer` for Wi-Fi steering, `nlbwmon` and its LuCI page for per-device traffic totals, and `tcpdump-mini`, `iperf3`, `bind-dig` and `mtr-nojson` for diagnostics.
 
-Use a fresh private capture from the configured Flint to reproduce its hostname, Cloudflare DNS upstreams, VPN domain lists and Wi-Fi steering settings. Keep the matching installer revision with each capture. For captures made with the original pre-steering kit, use `openwrt/flint2` from revision `4cafdbe`.
+Use a fresh private capture from the configured Flint to reproduce its hostname, Cloudflare DNS upstreams, VPN domain lists, Wi-Fi steering and bandwidth monitor settings. Keep the matching installer revision with each capture. For captures made before bandwidth monitoring, use revision `82bfe3b` if the capture includes band steering, or `4cafdbe` for the original kit.
 
 ## Capture the configured Flint
 
@@ -51,9 +51,13 @@ ssh flint-restored "sh '$target/flint2/install.sh' apply '$target/private'"
 ssh flint-restored 'vpn status && dns-check active'
 ssh flint-restored '/etc/init.d/usteer status && ubus call usteer local_info'
 ssh flint-restored 'tcpdump --version && iperf3 --version'
+ssh flint-restored 'dig @127.0.0.1 example.org A +tries=1 +time=4 && mtr --version'
+ssh flint-restored '/etc/init.d/nlbwmon status && nlbw -c show -g ip'
 ```
 
 `check` exits 0 when the captured paths, service settings and pinned packages match, 1 for drift or a pending reboot, and 2 for an invalid input or unsupported target. A healthy `apply` prints `Already current.` and performs no persistent writes, package transactions or service restarts. The separate `dns-check` exercises the current upstream connections. For a capture of 391 with steering enabled, `usteer local_info` should show both radios on the `Flint 391` SSID.
+
+On 391, **Services → Bandwidth Monitor** shows traffic totals for LAN clients. The monitor saves to `/srv/nlbwmon` hourly and keeps ten monthly periods. The router retains those files across reboots. A fresh restore starts its own usage history.
 
 ## Reapplying and recovery
 

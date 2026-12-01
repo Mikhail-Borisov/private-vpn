@@ -86,7 +86,9 @@ set -- 'dnsmasq-full=2.93-r4' 'smartdns=46.1-r1' 'pbr=1.2.2-r20' \
     'kmod-amneziawg=6.12.112.3.1.20261113.02-r1' 'luci-proto-amneziawg=3.1.1-r2' \
     'kmod-tcp-bbr=6.12.112-r1' 'tcpdump-mini=4.99.6-r1' 'iperf3=3.22-r1' \
     'usteer=2025.10.04~1d6524c6-r1' 'wpad-mbedtls=2025.08.26~ca266cc2-r7' \
-    'libubox20260213=2026.11.02~ff13b89e-r1'
+    'libubox20260213=2026.11.02~ff13b89e-r1' 'bind-dig=9.20.31-r1' \
+    'mtr-nojson=0.95-r3' 'nlbwmon=2025.06.02~29236be6-r1' \
+    'luci-app-nlbwmon=26.331.75246~a3a5e96'
 
 versions_ready=0
 broken=''

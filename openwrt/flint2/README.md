@@ -57,7 +57,7 @@ ssh flint-restored '/etc/init.d/nlbwmon status && nlbw -c show -g ip'
 
 `check` exits 0 when the captured paths, service settings and pinned packages match, 1 for drift or a pending reboot, and 2 for an invalid input or unsupported target. A healthy `apply` prints `Already current.` and performs no persistent writes, package transactions or service restarts. The separate `dns-check` exercises the current upstream connections. For a capture of 391 with steering enabled, `usteer local_info` should show both radios on the `391` SSID.
 
-Open **Dashboard** in LuCI to check Vantage and its captured device nicknames. The `/etc/config/luci` capture selects the active theme.
+Open **Dashboard** in LuCI to check Vantage and its captured device nicknames. The `/etc/config/luci` capture selects the active theme. The installer includes `ethtool` for hardware counters on the five LAN ports and `umdns` for names advertised by LAN clients over mDNS. Check these directly with `ubus call luci.vantage.ports counters` and `ubus call umdns hosts`.
 
 On 391, **Services → Bandwidth Monitor** shows traffic totals for LAN clients. The monitor saves to `/srv/nlbwmon` hourly and keeps ten monthly periods. The router retains those files across reboots. A fresh restore starts its own usage history.
 

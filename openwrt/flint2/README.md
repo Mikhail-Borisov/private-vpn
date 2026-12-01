@@ -65,7 +65,7 @@ On 391, **Services → Bandwidth Monitor** shows traffic totals for LAN clients.
 
 `apply` validates the private bundle and checks the board, firmware release and kernel package ABI. For configuration changes it publishes a complete archive at `/sysupgrade.tgz` on the writable overlay. OpenWrt extracts it during preinit, before networking starts, and clears it at boot completion. Boot service settings are restored through OpenWrt's UCI defaults mechanism.
 
-On a target provisioned with the previous kit, `apply` installs Vantage before removing the exact Argon release pin used by that kit. Other explicit package constraints remain in place.
+On a target provisioned with the previous kit, `apply` installs Vantage before removing the exact Argon release pin used by that kit. It also removes the optional official dashboard (`luci-mod-dashboard`) if installed.
 
 Before using an upgraded target as a donor, run `sh packages.sh source-check` from the kit. The previous kit explicitly pinned `coreutils`, `coreutils-timeout`, `flock`, `wget-ssl` and `ucode-mod-math`. If it reports these as unmanaged, preview `apk --simulate del` with the names you no longer need, then use `apk del` for the same names. APK keeps any packages required by the remaining constraints. Add any extra package constraints you intend to reproduce to the kit before capturing.
 

@@ -1,6 +1,8 @@
 # Rebuild a Flint 2
 
-`install.sh` recreates this router on a GL.iNet GL-MT6000 running **OpenWrt 25.12.6, mediatek/filogic**. It uses the firmware's shell, apk, ucode and boot-time configuration restore. The public kit contains the ten pinned package versions, signed feed locations and the AmneziaWG public signing key. A private capture supplies the router configuration.
+`install.sh` recreates this router on a GL.iNet GL-MT6000 running **OpenWrt 25.12.6, mediatek/filogic**. It uses the firmware's shell, apk, ucode and boot-time configuration restore. The public kit pins the packages, including full `wpad-mbedtls` and `usteer` for band steering, plus `tcpdump-mini` and `iperf3` for diagnostics.
+
+Use a fresh private capture from the configured Flint to reproduce its hostname, Cloudflare DNS upstreams, VPN domain lists and Wi-Fi steering settings. Keep the matching installer revision with each capture. For captures made with the original pre-steering kit, use `openwrt/flint2` from revision `4cafdbe`.
 
 ## Capture the configured Flint
 
@@ -23,7 +25,7 @@ An identical capture at the same path succeeds. For a changed configuration, cho
 
 ## Install on fresh OpenWrt
 
-Point `flint-new` at the fresh router with root SSH access. The first package install needs HTTPS access to the OpenWrt release archive and the pinned AmneziaWG feed. It replaces stock dnsmasq with dnsmasq-full and runs the normal package hooks. DNS may briefly restart. Allow the router to finish its initial boot first.
+Point `flint-new` at the fresh router with root SSH access. Allow the router to finish its initial boot first. The first package install needs HTTPS access to the OpenWrt release feeds and the pinned AmneziaWG feed. It replaces stock dnsmasq with dnsmasq-full and the basic Wi-Fi package with full wpad in one apk transaction. DNS and Wi-Fi may briefly restart. An Ethernet connection keeps SSH available across a radio restart.
 
 ```powershell
 $target = ssh flint-new 'mktemp -d /root/flint2.XXXXXX'
@@ -47,9 +49,11 @@ Point `flint-restored` at its restored address and verify its SSH identity again
 ssh flint-restored "sh '$target/flint2/install.sh' check '$target/private'"
 ssh flint-restored "sh '$target/flint2/install.sh' apply '$target/private'"
 ssh flint-restored 'vpn status && dns-check active'
+ssh flint-restored '/etc/init.d/usteer status && ubus call usteer local_info'
+ssh flint-restored 'tcpdump --version && iperf3 --version'
 ```
 
-`check` exits 0 when the captured paths, service settings and pinned packages match, 1 for drift or a pending reboot, and 2 for an invalid input or unsupported target. A healthy `apply` prints `Already current.` and performs no persistent writes, package transactions or service restarts. The separate `dns-check` exercises the current upstream connections.
+`check` exits 0 when the captured paths, service settings and pinned packages match, 1 for drift or a pending reboot, and 2 for an invalid input or unsupported target. A healthy `apply` prints `Already current.` and performs no persistent writes, package transactions or service restarts. The separate `dns-check` exercises the current upstream connections. For a capture of 391 with steering enabled, `usteer local_info` should show both radios on the `Flint 391` SSID.
 
 ## Reapplying and recovery
 

@@ -80,10 +80,13 @@ install_public_file() {
 
 installed 'kernel=6.12.112~f0a7348f9cb959e1bf4d0447669b031e-r1' ||
     die 'The installed kernel ABI differs from the pinned GL-MT6000 module ABI.'
-set -- 'dnsmasq-full=2.93-r2' 'smartdns=46.1-r1' 'pbr=1.2.2-r20' \
+set -- 'dnsmasq-full=2.93-r4' 'smartdns=46.1-r1' 'pbr=1.2.2-r20' \
     'sing-box=1.13.21-r1' 'curl=8.23.0-r1' 'luci-app-pbr=1.2.2-r20' \
     'luci-app-smartdns=1.2023.42-r1' 'amneziawg-tools=3.1.20260812-r1' \
-    'kmod-amneziawg=6.12.112.3.1.20260906-r1' 'luci-proto-amneziawg=3.1.1-r2'
+    'kmod-amneziawg=6.12.112.3.1.20261113.02-r1' 'luci-proto-amneziawg=3.1.1-r2' \
+    'kmod-tcp-bbr=6.12.112-r1' 'tcpdump-mini=4.99.6-r1' 'iperf3=3.22-r1' \
+    'usteer=2025.10.04~1d6524c6-r1' 'wpad-mbedtls=2025.08.26~ca266cc2-r7' \
+    'libubox20260213=2026.11.02~ff13b89e-r1'
 
 versions_ready=0
 broken=''
@@ -105,12 +108,14 @@ if [ "$mode" = source-check ]; then
             }
         }
         FNR == NR { stock[$0] = 1; next }
+        $0 == "!wpad-basic-mbedtls" { next }
         $0 in managed { seen[managed[$0]] = 1; next }
         $0 in stock { seen[$0] = 1; next }
         { print "Unmanaged donor package constraint: " $0; bad = 1 }
         END {
             # dnsmasq-full provides the stock dnsmasq dependency.
             if ("dnsmasq-full" in seen) seen["dnsmasq"] = 1
+            if ("wpad-mbedtls" in seen) seen["wpad-basic-mbedtls"] = 1
             for (entry in stock) {
                 key = (entry in managed) ? managed[entry] : entry
                 if (!(key in seen)) { print "Missing factory package constraint: " entry; bad = 1 }
@@ -141,9 +146,9 @@ if [ "$packages_ready" = 0 ] || [ -n "$broken" ]; then
     mkdir "$tmp/keys" "$tmp/cache"
     cp "$official_key" "$inputs/$awg_key" "$tmp/keys/"
     cat "$inputs/openwrt.list" "$inputs/awg.list" > "$tmp/repositories"
-    # Fetch and authenticate the complete transaction before replacing dnsmasq.
+    # Replace the factory Wi-Fi package in the same authenticated transaction.
     if [ "$packages_ready" = 0 ]; then
-        apk_transaction add "$@"
+        apk_transaction add "$@" '!wpad-basic-mbedtls'
         broken=$(broken_dependencies "$@") || die 'Cannot inspect the installed dependency closure.'
     fi
     if [ -n "$broken" ]; then

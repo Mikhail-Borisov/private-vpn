@@ -61,6 +61,8 @@ Open **Dashboard** in LuCI to check Vantage and its captured device nicknames. T
 
 Use **Status → Dashboard** for the official OpenWrt dashboard and **Network → Usteer** for Wi-Fi steering. Under **Statistics → Graphs**, 391 samples CPU, memory, load and traffic on LAN (`br-lan`) and WAN (`eth1`) every 30 seconds. These graphs live in RAM and start over on reboot.
 
+The kit includes **Services → Dynamic DNS**. The private configuration capture includes `/etc/config/ddns` and any provider credentials saved there. For Duck DNS on 391, the updater reads the IPv4 address from the logical `wan` network and sends updates over HTTPS.
+
 ## Reapplying and recovery
 
 `apply` validates the private bundle and checks the board, firmware release and kernel package ABI. For configuration changes it publishes a complete archive at `/sysupgrade.tgz` on the writable overlay. OpenWrt extracts it during preinit, before networking starts, and clears it at boot completion. Boot service settings are restored through OpenWrt's UCI defaults mechanism.

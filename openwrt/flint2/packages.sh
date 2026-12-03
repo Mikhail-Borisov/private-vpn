@@ -125,6 +125,7 @@ set -- 'dnsmasq-full=2.93-r4' 'smartdns=46.1-r1' 'pbr=1.2.2-r20' \
     'mtr-nojson=0.95-r3' 'ethtool=6.15-r1' 'umdns=2026.10.04~defe7ccf-r1' \
     'luci-app-statistics=26.331.75246~a3a5e96' 'luci-app-usteer=26.331.75246~a3a5e96' \
     'luci-mod-dashboard=26.331.75246~a3a5e96' \
+    'luci-app-ddns=26.331.75246~a3a5e96' 'ddns-scripts=2.8.7-r1' 'ddns-scripts-services=2.8.7-r1' \
     'ucode-mod-rtnl=2026.07.09~b885dd0f-r3' 'ucode-mod-nl80211=2026.07.09~b885dd0f-r3'
 
 versions_ready=0

@@ -73,9 +73,10 @@ verify_bundle() {
     grep -qx 'enable done' "$bundle/services" || die "bundle must enable OpenWrt boot completion"
     grep -Eqx '(enable|disable) usteer' "$bundle/services" ||
         die "this capture predates band steering; use its matching installer or capture the configured Flint again"
-    grep -Eqx '(enable|disable) nlbwmon' "$bundle/services" ||
-        die "this capture predates bandwidth monitoring; use its matching installer or capture the configured Flint again"
-    for config in argon luci vantage; do
+    if grep -Eqx '(enable|disable) nlbwmon' "$bundle/services"; then
+        die "this capture includes Bandwidth Monitor; use its matching installer or capture the configured Flint again"
+    fi
+    for config in luci vantage vantage_theme; do
         [ "$(jsonfilter -i "$bundle/state.json" -e "@.entries[\"/etc/config/$config\"].type")" = file ] ||
             die "this capture omits /etc/config/$config; use its matching installer or capture the configured Flint again"
     done
@@ -99,8 +100,8 @@ capture() {
     ucode "$kit/state.uc" prepare "$work/paths" "$tree" > "$work/relative"
     tar -C / -c -T "$work/relative" | tar -C "$tree" -x
     for file in etc/config/network etc/config/wireless etc/config/usteer etc/config/system \
-                etc/config/dhcp etc/config/firewall etc/config/nlbwmon \
-                etc/config/argon etc/config/luci etc/config/vantage \
+                etc/config/dhcp etc/config/firewall \
+                etc/config/luci etc/config/vantage etc/config/vantage_theme \
                 etc/config/pbr etc/config/smartdns etc/config/sing-box etc/vpn-profile/selected \
                 etc/init.d/vpn-profile-recovery usr/libexec/vpn-engine usr/sbin/vpn \
                 usr/sbin/dns-check usr/sbin/routing-lists etc/pbr/service-lists.sh \
@@ -125,7 +126,6 @@ capture() {
     inventory_services > "$work/services"
     grep -qx 'enable done' "$work/services" || die "the source has disabled OpenWrt boot completion"
     grep -Eqx '(enable|disable) usteer' "$work/services" || die "the source is missing the usteer init script"
-    grep -Eqx '(enable|disable) nlbwmon' "$work/services" || die "the source is missing the nlbwmon init script"
     ucode "$kit/state.uc" describe "$tree" > "$work/state.json"
     ucode "$kit/state.uc" check "$work/state.json" ||
         die "source files changed during capture; retry"

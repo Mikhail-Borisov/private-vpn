@@ -1,0 +1,3 @@
+* text eol=lf
+# Unified diffs carry whitespace from upstream context lines.
+*.patch whitespace=-blank-at-eol,-space-before-tab

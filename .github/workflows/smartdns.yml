@@ -1,0 +1,43 @@
+name: SmartDNS reply hook
+
+on:
+  push:
+    paths:
+      - openwrt/smartdns/**
+      - .github/workflows/smartdns.yml
+  pull_request:
+    paths:
+      - openwrt/smartdns/**
+      - .github/workflows/smartdns.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: openwrt/smartdns
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify and patch upstream
+        run: bash prepare.sh "$RUNNER_TEMP/source"
+      - name: Build SmartDNS and probes
+        run: |
+          source upstream.conf
+          make -C "$RUNNER_TEMP/source/src" -j2 NO_GIT_VER=1 VER="$SMARTDNS_VERSION"
+          cp "$RUNNER_TEMP/source/src/smartdns" "$RUNNER_TEMP/smartdns"
+          cc -Wall -Wextra -Werror -I"$RUNNER_TEMP/source/src/include" -shared -fPIC tests/probe.c -o "$RUNNER_TEMP/probe.so"
+          cd tests
+          go build -o "$RUNNER_TEMP/probe" probe.go
+      - name: Run probe with only loopback networking
+        run: |
+          cd "$RUNNER_TEMP"
+          sudo unshare -n bash -ec 'ip link set lo up
+            exec timeout -k 5s 60s ./probe ./smartdns ./probe.so'

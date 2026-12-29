@@ -1,0 +1,297 @@
+diff --git a/src/dns_plugin.c b/src/dns_plugin.c
+index b14317c..84bf420 100644
+--- a/src/dns_plugin.c
++++ b/src/dns_plugin.c
+@@ -48,6 +48,7 @@ struct dns_plugin {
+ 	void *handle;
+ 	dns_plugin_init_func init_func;
+ 	dns_plugin_exit_func exit_func;
++	smartdns_reply_hook_v1 reply;
+ };
+ 
+ struct dns_plugins {
+@@ -191,6 +192,59 @@ int smartdns_operations_unregister(const struct smartdns_operations *operations)
+ 	return -1;
+ }
+ 
++/* Separate from plugins.lock, which can be taken by plugin logging. */
++static pthread_rwlock_t reply_lock = PTHREAD_RWLOCK_INITIALIZER;
++static smartdns_reply_hook_v1 reply_hook;
++
++int smartdns_register_reply_hook_v1(struct dns_plugin *plugin, smartdns_reply_hook_v1 hook)
++{
++	/* The loader sets handle immediately after a successful dns_plugin_init. */
++	if (plugin == NULL || plugin->handle != NULL || hook == NULL || plugin->reply != NULL) {
++		return -1;
++	}
++	plugin->reply = hook;
++	return 0;
++}
++
++/* Publish only after all initializers succeed, before accepting queries.
++ * Drain active callbacks before any plugin exit code or dlclose. */
++int smartdns_reply_hook_start(void)
++{
++	struct dns_plugin *plugin = NULL;
++	smartdns_reply_hook_v1 found = NULL;
++	unsigned long i;
++
++	hash_for_each(plugins.plugin, i, plugin, node)
++	{
++		if (plugin->reply == NULL) {
++			continue;
++		}
++		if (found != NULL) {
++			tlog(TLOG_ERROR, "multiple reply hooks registered");
++			return -1;
++		}
++		found = plugin->reply;
++	}
++	if (found == NULL) {
++		tlog(TLOG_ERROR, "required reply hook is missing");
++		return -1;
++	}
++	pthread_rwlock_wrlock(&reply_lock);
++	reply_hook = found;
++	pthread_rwlock_unlock(&reply_lock);
++	return 0;
++}
++
++int smartdns_plugin_func_server_reply(struct dns_request *request, const unsigned char *wire, int len)
++{
++	if (pthread_rwlock_rdlock(&reply_lock) != 0) {
++		return -1;
++	}
++	int ret = reply_hook ? reply_hook(request, wire, len) : -1;
++	pthread_rwlock_unlock(&reply_lock);
++	return ret;
++}
++
+ static struct dns_plugin *_dns_plugin_get(const char *plugin_file)
+ {
+ 	struct dns_plugin *plugin = NULL;
+@@ -390,11 +444,20 @@ int dns_plugin_remove(const char *plugin_file)
+ 		return 0;
+ 	}
+ 
++	/* The reply provider remains resident for the whole service lifetime. */
++	if (plugin->reply != NULL) {
++		return -1;
++	}
+ 	return _dns_plugin_remove(plugin);
+ }
+ 
+ static int _dns_plugin_remove_all_ops(void)
+ {
++	/* Late completions must never dispatch into an unloaded plugin. */
++	pthread_rwlock_wrlock(&reply_lock);
++	reply_hook = NULL;
++	pthread_rwlock_unlock(&reply_lock);
++
+ 	struct dns_plugin_ops *chain = NULL;
+ 	struct dns_plugin_ops *tmp = NULL;
+ 
+diff --git a/src/dns_server/context.c b/src/dns_server/context.c
+index 1f086f2..c5896dc 100644
+--- a/src/dns_server/context.c
++++ b/src/dns_server/context.c
+@@ -782,7 +782,7 @@ static int _dns_result_child_post(struct dns_server_post_context *context)
+ 		parent_context.do_reply = context->do_reply;
+ 		parent_context.reply_ttl = context->reply_ttl;
+ 		parent_context.cache_ttl = context->cache_ttl;
+-		parent_context.skip_notify_count = context->skip_notify_count;
++		/* The parent still needs its own notification check. */
+ 		parent_context.select_all_best_ip = 1;
+ 		parent_context.no_release_parent = context->no_release_parent;
+ 
+@@ -834,10 +834,23 @@ static int _dns_request_update_id_ttl_domain(struct dns_server_post_context *con
+ 	param.id = request->id;
+ 	param.cname_ttl = ttl;
+ 	param.ip_ttl = ttl;
+-	param.query_domain = request->original_domain;
++	param.query_domain = request->original_domain ? request->original_domain : request->domain;
++
++	/* Borrowed cache, upstream and pending buffers must not be rewritten. */
++	if (context->inpacket == NULL || context->inpacket_len < 12 ||
++		context->inpacket_len > (int)sizeof(context->inpacket_buff)) {
++		return -1;
++	}
++	if (context->inpacket != context->inpacket_buff) {
++		memcpy(context->inpacket_buff, context->inpacket, context->inpacket_len);
++		context->inpacket = context->inpacket_buff;
++	}
+ 	if (dns_packet_update(context->inpacket, context->inpacket_len, &param) != 0) {
+-		tlog(TLOG_DEBUG, "update packet info failed.");
++		return -1;
+ 	}
++	/* Echo RD and CD from this client, including on coalesced requests. */
++	context->inpacket[2] = (context->inpacket[2] & ~0x01) | request->client_rd;
++	context->inpacket[3] = (context->inpacket[3] & ~0x10) | (request->client_cd << 4);
+ 
+ 	return 0;
+ }
+@@ -1132,11 +1145,14 @@ int _dns_server_reply_passthrough(struct dns_server_post_context *context)
+ 		/* When passthrough, modify the id to be the id of the client request. */
+ 		int ret = _dns_request_update_id_ttl_domain(context);
+ 		if (ret != 0) {
+-			tlog(TLOG_ERROR, "update packet ttl failed.");
++			tlog(TLOG_ERROR, "failed to finalize client reply");
++			_dns_server_reply_all_pending_list(request, context);
+ 			return -1;
+ 		}
+ 
+-		_dns_reply_inpacket(request, context->inpacket, context->inpacket_len);
++		if (_dns_reply_inpacket(request, context->inpacket, context->inpacket_len) != 0) {
++			tlog(TLOG_DEBUG, "reply raw packet to client failed.");
++		}
+ 
+ 		tlog(TLOG_INFO, "result: %s, client: %s, qtype: %d, id: %d, group: %s, time: %lums", request->domain,
+ 			 get_host_by_addr(clientip, sizeof(clientip), (struct sockaddr *)&request->addr), request->qtype,
+diff --git a/src/dns_server/dns_server.c b/src/dns_server/dns_server.c
+index 5378bde..c293ba3 100644
+--- a/src/dns_server/dns_server.c
++++ b/src/dns_server/dns_server.c
+@@ -82,6 +82,33 @@ static int _dns_server_forward_request(unsigned char *inpacket, int inpacket_len
+ 	return -1;
+ }
+ 
++static int _dns_encode_client_servfail(struct dns_request *request, unsigned char *wire, int size)
++{
++	struct dns_head head = {
++		.id = request->id,
++		.qr = DNS_QR_ANSWER,
++		.opcode = DNS_OP_QUERY,
++		.rd = request->client_rd,
++		.cd = request->client_cd,
++		.ra = 1,
++		.rcode = DNS_RC_SERVFAIL,
++	};
++	/* Only the original question and a minimal OPT can appear in this reply. */
++	_Alignas(struct dns_packet) unsigned char data[1024];
++	struct dns_packet *packet = (struct dns_packet *)data;
++	const char *name = request->original_domain ? request->original_domain : request->domain;
++
++	if (dns_packet_init(packet, sizeof(data), &head) != 0 ||
++		(request->client_has_question && dns_add_domain(packet, name, request->qtype, request->qclass) != 0)) {
++		return -1;
++	}
++	if (request->client_edns) {
++		dns_set_OPT_payload_size(packet, DNS_IN_PACKSIZE);
++		dns_set_OPT_option(packet, request->client_do ? DNS_OPT_FLAG_DO : 0);
++	}
++	return dns_encode(wire, size, packet);
++}
++
+ int _dns_reply_inpacket(struct dns_request *request, unsigned char *inpacket, int inpacket_len)
+ {
+ 	struct dns_server_conn_head *conn = request->conn;
+@@ -92,6 +119,22 @@ int _dns_reply_inpacket(struct dns_request *request, unsigned char *inpacket, in
+ 		return -1;
+ 	}
+ 
++	if (atomic_read(&server.run) == 0) {
++		return -1;
++	}
++
++	/* Only this recipient sees a veto. Never put the replacement into cache. */
++	unsigned char servfail[DNS_DEFAULT_PACKET_SIZE];
++	if (smartdns_plugin_func_server_reply(request, inpacket, inpacket_len) != 0) {
++		tlog(TLOG_DEBUG, "client reply replaced with SERVFAIL, id: %u", (unsigned)request->id);
++		inpacket_len = _dns_encode_client_servfail(request, servfail, sizeof(servfail));
++		if (inpacket_len <= 0) {
++			tlog(TLOG_ERROR, "failed to encode client SERVFAIL");
++			return -1;
++		}
++		inpacket = servfail;
++	}
++
+ 	if (conn->type == DNS_CONN_TYPE_UDP_SERVER) {
+ 		ret = _dns_server_reply_udp(request, (struct dns_server_conn_udp *)conn, inpacket, inpacket_len);
+ 	} else if (conn->type == DNS_CONN_TYPE_TCP_CLIENT) {
+@@ -421,6 +464,8 @@ static int _dns_server_reply_format_error(struct dns_request *request, struct dn
+ 		_dns_server_request_set_client(request, conn);
+ 		_dns_server_request_set_client_addr(request, from, from_len);
+ 		_dns_server_request_set_id(request, packet->head.id);
++		request->client_rd = packet->head.rd;
++		request->client_cd = packet->head.cd;
+ 	}
+ 
+ 	request->rcode = DNS_RC_FORMERR;
+diff --git a/src/dns_server/dns_server.h b/src/dns_server/dns_server.h
+index 902eebf..9c81cae 100644
+--- a/src/dns_server/dns_server.h
++++ b/src/dns_server/dns_server.h
+@@ -301,6 +301,11 @@ struct dns_request {
+ 	/* dns query */
+ 	char domain[DNS_MAX_CNAME_LEN];
+ 	char *original_domain;
++	unsigned char client_rd;
++	unsigned char client_cd;
++	unsigned char client_edns;
++	unsigned char client_do;
++	unsigned char client_has_question;
+ 	dns_type_t qtype;
+ 	int qclass;
+ 	unsigned long send_tick;
+diff --git a/src/dns_server/request.c b/src/dns_server/request.c
+index bb2f47f..9d691ed 100644
+--- a/src/dns_server/request.c
++++ b/src/dns_server/request.c
+@@ -1345,6 +1345,12 @@ int _dns_server_parser_request(struct dns_request *request, struct dns_packet *p
+ 		goto errout;
+ 	}
+ 
++	/* Preserve the query bits independently of upstream and cache options. */
++	request->client_rd = packet->head.rd;
++	request->client_cd = packet->head.cd;
++	request->client_edns = dns_get_OPT_payload_size(packet) != 0;
++	request->client_do = (dns_get_OPT_option(packet) & DNS_OPT_FLAG_DO) != 0;
++
+ 	/* get request domain and request qtype */
+ 	rrs = dns_get_rrs_start(packet, DNS_RRS_QD, &rr_count);
+ 	if (rr_count > 1 || rr_count <= 0) {
+@@ -1373,6 +1379,7 @@ int _dns_server_parser_request(struct dns_request *request, struct dns_packet *p
+ 			tlog(TLOG_DEBUG, "query %s by origin domain %s", request->domain, request->original_domain);
+ 		}
+ 		request->qtype = qtype;
++		request->client_has_question = 1;
+ 		break;
+ 	}
+ 
+diff --git a/src/include/smartdns/dns_plugin.h b/src/include/smartdns/dns_plugin.h
+index 44ba4bc..68f9c52 100644
+--- a/src/include/smartdns/dns_plugin.h
++++ b/src/include/smartdns/dns_plugin.h
+@@ -46,6 +46,19 @@ int dns_plugin_init(struct dns_plugin *plugin);
+ 
+ int dns_plugin_exit(struct dns_plugin *plugin);
+ 
++/* Downstream ABI, independent of the upstream smartdns_operations layout.
++ * Register exactly once from dns_plugin_init. The host owns unregistration.
++ * Each client gets its own final wire image. Borrow both arguments only for
++ * the call. Calls can overlap. Return zero to send or nonzero for SERVFAIL.
++ * Do not load/unload plugins from the callback. Bound all waits. */
++#define SMARTDNS_REPLY_HOOK_VERSION 1
++typedef int (*smartdns_reply_hook_v1)(struct dns_request *request, const unsigned char *wire, int len);
++int smartdns_register_reply_hook_v1(struct dns_plugin *plugin, smartdns_reply_hook_v1 hook);
++
++/* Host lifecycle and dispatch. */
++int smartdns_reply_hook_start(void);
++int smartdns_plugin_func_server_reply(struct dns_request *request, const unsigned char *wire, int len);
++
+ int dns_server_plugin_init(void);
+ 
+ void dns_server_plugin_exit(void);
+diff --git a/src/smartdns.c b/src/smartdns.c
+index 07f05d2..327eeb4 100644
+--- a/src/smartdns.c
++++ b/src/smartdns.c
+@@ -362,7 +362,7 @@ static int _smartdns_plugin_init(void)
+ 		}
+ 	}
+ 
+-	return 0;
++	return smartdns_reply_hook_start();
+ errout:
+ 	return -1;
+ }

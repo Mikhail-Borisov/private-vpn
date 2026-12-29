@@ -5,9 +5,11 @@ Keep the [version and archive digest](upstream.conf), patch and regression
 tests together in a pull request. The baseline comes from the
 [OpenWrt SmartDNS recipe](https://github.com/openwrt/packages/blob/openwrt-25.12/net/smartdns/Makefile).
 
-**This build requires exactly one reply provider.** The bundled provider is
-a test fixture that rejects replies on a loopback listener. Never deploy it.
-The routing plugin, package installation and activation are separate work.
+**This build requires exactly one reply provider.** The
+[nftables plugin](nftables/README.md) maintains timed sets from client
+answers. The separate `tests/probe.c` fixture deliberately rejects replies
+on a loopback listener. Never deploy the test fixture. Building these
+components leaves the router configuration and installed packages untouched.
 
 ## Provider contract
 
@@ -36,7 +38,9 @@ upstream operations structure intact.
 ## Rebuild and test
 
 Use Linux with Bash, Git, GNU Make, a C compiler, OpenSSL development
-headers, Go and network namespace support. From the repository root run
+headers, Go, nft, iproute2 and network namespace support. The nftables
+tests require a kernel with explicit element expiration and batch-end
+acknowledgements. From the repository root run
 
 ```bash
 set -euo pipefail
@@ -46,18 +50,25 @@ source upstream.conf
 bash prepare.sh "$build/source"
 timeout 180 make -C "$build/source/src" -j2 NO_GIT_VER=1 VER="$SMARTDNS_VERSION"
 cc -Wall -Wextra -Werror -I"$build/source/src/include" -shared -fPIC tests/probe.c -o "$build/probe.so"
+make -C nftables OUT="$build" SMARTDNS_INCLUDE="$build/source/src/include" all tests
 go build -o "$build/probe" tests/probe.go
+go build -o "$build/nftprobe" tests/nftprobe.go
 cd "$build"
+for test in policy wire writer; do
+  timeout -k 2s 20s "./$test-test"
+done
 sudo unshare -n bash -ec 'ip link set lo up
   exec timeout -k 5s 60s ./probe ./source/src/smartdns ./probe.so'
+sudo unshare -n bash -ec 'ip link set lo up
+  exec timeout -k 5s 60s ./nftprobe ./source/src/smartdns ./sdp.so ./kernel-test'
 ```
 
 The probe starts private foreground processes, configuration, logs and cache
 paths. It supplies the upstream and tests UDP and TCP clients. A nonzero exit
 or timeout fails the run. Remove the disposable build directory after use.
-For OpenWrt, cross-compile both C artifacts with the matching target headers
-and libraries and the probe with `CGO_ENABLED=0` and the target GOARCH.
-Run the three files under a bounded timeout in a new disconnected network
+For OpenWrt, cross-compile the C artifacts with matching target headers
+and libraries and the probes with `CGO_ENABLED=0` and the target GOARCH.
+Run each suite under a bounded timeout in a new disconnected network
 namespace with only loopback. Keep live listeners and cache files untouched.
 
 ## Updating upstream

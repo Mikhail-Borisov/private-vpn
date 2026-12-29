@@ -1,4 +1,4 @@
-name: SmartDNS reply hook
+name: SmartDNS reply hook and nftables
 
 on:
   push:
@@ -28,16 +28,36 @@ jobs:
           persist-credentials: false
       - name: Verify and patch upstream
         run: bash prepare.sh "$RUNNER_TEMP/source"
+      - name: Check nftables tools
+        run: |
+          if ! command -v nft >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends nftables
+          fi
+          nft --version
+          uname -r
       - name: Build SmartDNS and probes
         run: |
           source upstream.conf
           make -C "$RUNNER_TEMP/source/src" -j2 NO_GIT_VER=1 VER="$SMARTDNS_VERSION"
           cp "$RUNNER_TEMP/source/src/smartdns" "$RUNNER_TEMP/smartdns"
           cc -Wall -Wextra -Werror -I"$RUNNER_TEMP/source/src/include" -shared -fPIC tests/probe.c -o "$RUNNER_TEMP/probe.so"
+          make -C nftables OUT="$RUNNER_TEMP" SMARTDNS_INCLUDE="$RUNNER_TEMP/source/src/include" all tests
           cd tests
           go build -o "$RUNNER_TEMP/probe" probe.go
-      - name: Run probe with only loopback networking
+          go build -o "$RUNNER_TEMP/nftprobe" nftprobe.go
+      - name: Check policy, wire decoder and writer under sanitizers
+        run: |
+          make -C nftables OUT="$RUNNER_TEMP/sanitized" tests \
+            CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"
+          export UBSAN_OPTIONS=halt_on_error=1
+          for test in policy wire writer; do
+            timeout -k 2s 20s "$RUNNER_TEMP/sanitized/$test-test"
+          done
+      - name: Run both probes with only loopback networking
         run: |
           cd "$RUNNER_TEMP"
           sudo unshare -n bash -ec 'ip link set lo up
             exec timeout -k 5s 60s ./probe ./smartdns ./probe.so'
+          sudo unshare -n bash -ec 'ip link set lo up
+            exec timeout -k 5s 60s ./nftprobe ./smartdns ./sdp.so ./kernel-test'

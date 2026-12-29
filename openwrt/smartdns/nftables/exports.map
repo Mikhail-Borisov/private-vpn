@@ -1,0 +1,7 @@
+{
+    global:
+        dns_plugin_api_version;
+        dns_plugin_init;
+        dns_plugin_exit;
+    local: *;
+};
